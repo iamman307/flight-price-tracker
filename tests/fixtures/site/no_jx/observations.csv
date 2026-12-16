@@ -1,0 +1,5 @@
+ts,query_id,airline,flight_number,depart_at,arrive_at,price_raw,price_per_person,status,suspect
+2026-12-16T08:43:00+08:00,test-route-1p,測試航空,AA 101,2027-05-13 08:00,2027-05-13 09:50,9800,9800,ok,false
+2026-12-16T08:43:00+08:00,test-route-1p,範例航空,BB 202,2027-05-13 12:30,2027-05-13 14:20,13900,13900,ok,false
+2026-12-16T08:43:00+08:00,test-route-6p,測試航空,AA 101,2027-05-13 08:00,2027-05-13 09:50,57000,9500,ok,false
+2026-12-16T08:43:00+08:00,test-route-6p,範例航空,BB 202,2027-05-13 12:30,2027-05-13 14:20,83400,13900,ok,false

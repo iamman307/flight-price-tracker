@@ -1,0 +1,33 @@
+{
+  "updated_at": "2026-12-16T08:43:00+08:00",
+  "routes": [
+    {
+      "id": "test-route",
+      "departure_id": "TPE",
+      "arrival_id": "DAD",
+      "outbound_date": "2027-05-13",
+      "return_date": "2027-05-18",
+      "nonstop": true,
+      "price_basis": "total",
+      "price_basis_note": "全部乘客的來回總價",
+      "queries": [
+        {
+          "query_id": "test-route-1p",
+          "adults": 1,
+          "status": "no_nonstop",
+          "flights": [],
+          "cheapest": null,
+          "cheapest_jx": null
+        },
+        {
+          "query_id": "test-route-6p",
+          "adults": 6,
+          "status": "no_nonstop",
+          "flights": [],
+          "cheapest": null,
+          "cheapest_jx": null
+        }
+      ]
+    }
+  ]
+}

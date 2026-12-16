@@ -1,0 +1,19 @@
+{
+  "source": "made-up test data",
+  "updated_at": "2026-12-16T08:43:00+08:00",
+  "queries": {
+    "test-route-1p": {
+      "available": false
+    },
+    "test-route-6p": {
+      "available": true,
+      "lowest_price": 54000,
+      "price_level": "low",
+      "typical_price_range": [
+        50000,
+        90000
+      ],
+      "price_history": []
+    }
+  }
+}

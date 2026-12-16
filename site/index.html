@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>機票價格追蹤</title>
+<link rel="stylesheet" href="style.css">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0b6e99">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="機票價">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+</head>
+<body>
+<header>
+  <h1>機票價格追蹤</h1>
+  <p id="route" class="route"></p>
+  <div id="banners"></div>
+</header>
+<main>
+  <p id="status" class="status" hidden></p>
+
+  <section id="summary" class="cards" aria-label="目前價格"></section>
+
+  <section class="panel" aria-labelledby="trend-title">
+    <h2 id="trend-title">走勢圖<span class="unit">（每人來回價）</span></h2>
+    <div class="toggle" role="group" aria-label="查詢人數">
+      <button type="button" id="pick-one" data-which="one" aria-pressed="true">1 人查詢</button>
+      <button type="button" id="pick-group" data-which="group" aria-pressed="false">多人查詢</button>
+    </div>
+    <div id="chart" class="chart"></div>
+    <ul class="legend" aria-label="圖例">
+      <li><span class="key k-all" aria-hidden="true"></span>全部最低</li>
+      <li><span class="key k-jx" aria-hidden="true"></span>星宇</li>
+      <li><span class="key k-suspect" aria-hidden="true"></span>變動超過 40%，待確認</li>
+      <li><span class="key k-gap" aria-hidden="true">×</span>查無直飛（斷線）</li>
+    </ul>
+    <p id="chart-note" class="note"></p>
+  </section>
+
+  <section id="google-panel" class="panel" aria-labelledby="google-title" hidden>
+    <h2 id="google-title">Google 歷史價格</h2>
+    <p class="source">來源：Google，所有航空最低價，不是星宇</p>
+    <div id="gchart" class="chart"></div>
+    <p id="gstats" class="note"></p>
+  </section>
+
+  <section class="panel" aria-labelledby="flights-title">
+    <h2 id="flights-title">航班列表</h2>
+    <p id="flights-note" class="note"></p>
+    <ul id="flights" class="flights"></ul>
+  </section>
+
+  <p class="fixed-notice">查詢價不等於結帳價；廉航行李、選位、刷卡手續費可能另計。回程航班未顯示。</p>
+</main>
+<footer>
+  <p>價格來源：Google Flights（經 SerpApi）。每天查兩次，GitHub 排程可能延遲。</p>
+  <p class="install">加到主畫面：Android Chrome 選單 →「安裝應用程式」；iPhone Safari 分享 →「加入主畫面」</p>
+</footer>
+<script src="lib.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

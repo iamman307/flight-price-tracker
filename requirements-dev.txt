@@ -1,2 +1,4 @@
 -r requirements.txt
 pytest>=8.0
+# scripts/make_icons.py only (the site icons); not needed at runtime
+pillow>=10.0

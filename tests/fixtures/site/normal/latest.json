@@ -1,0 +1,121 @@
+{
+  "updated_at": "2026-12-12T20:43:00+08:00",
+  "routes": [
+    {
+      "id": "test-route",
+      "departure_id": "TPE",
+      "arrival_id": "DAD",
+      "outbound_date": "2027-05-13",
+      "return_date": "2027-05-18",
+      "nonstop": true,
+      "price_basis": "total",
+      "price_basis_note": "全部乘客的來回總價",
+      "queries": [
+        {
+          "query_id": "test-route-1p",
+          "adults": 1,
+          "status": "ok",
+          "flights": [
+            {
+              "airline": "測試航空",
+              "flight_number": "AA 101",
+              "depart_at": "2027-05-13 08:00",
+              "arrive_at": "2027-05-13 09:50",
+              "price_raw": 9500,
+              "price_per_person": 9500,
+              "suspect": false
+            },
+            {
+              "airline": "範例航空",
+              "flight_number": "BB 202",
+              "depart_at": "2027-05-13 12:30",
+              "arrive_at": "2027-05-13 14:20",
+              "price_raw": 13700,
+              "price_per_person": 13700,
+              "suspect": false
+            },
+            {
+              "airline": "星宇航空",
+              "flight_number": "JX 703",
+              "depart_at": "2027-05-13 15:45",
+              "arrive_at": "2027-05-13 17:35",
+              "price_raw": 15400,
+              "price_per_person": 15400,
+              "suspect": false
+            }
+          ],
+          "cheapest": {
+            "airline": "測試航空",
+            "flight_number": "AA 101",
+            "depart_at": "2027-05-13 08:00",
+            "arrive_at": "2027-05-13 09:50",
+            "price_raw": 9500,
+            "price_per_person": 9500,
+            "suspect": false
+          },
+          "cheapest_jx": {
+            "airline": "星宇航空",
+            "flight_number": "JX 703",
+            "depart_at": "2027-05-13 15:45",
+            "arrive_at": "2027-05-13 17:35",
+            "price_raw": 15400,
+            "price_per_person": 15400,
+            "suspect": false
+          }
+        },
+        {
+          "query_id": "test-route-6p",
+          "adults": 6,
+          "status": "ok",
+          "flights": [
+            {
+              "airline": "測試航空",
+              "flight_number": "AA 101",
+              "depart_at": "2027-05-13 08:00",
+              "arrive_at": "2027-05-13 09:50",
+              "price_raw": 57300,
+              "price_per_person": 9550,
+              "suspect": false
+            },
+            {
+              "airline": "範例航空",
+              "flight_number": "BB 202",
+              "depart_at": "2027-05-13 12:30",
+              "arrive_at": "2027-05-13 14:20",
+              "price_raw": 82200,
+              "price_per_person": 13700,
+              "suspect": false
+            },
+            {
+              "airline": "星宇航空",
+              "flight_number": "JX 703",
+              "depart_at": "2027-05-13 15:45",
+              "arrive_at": "2027-05-13 17:35",
+              "price_raw": 92700,
+              "price_per_person": 15450,
+              "suspect": false
+            }
+          ],
+          "cheapest": {
+            "airline": "測試航空",
+            "flight_number": "AA 101",
+            "depart_at": "2027-05-13 08:00",
+            "arrive_at": "2027-05-13 09:50",
+            "price_raw": 57300,
+            "price_per_person": 9550,
+            "suspect": false
+          },
+          "cheapest_jx": {
+            "airline": "星宇航空",
+            "flight_number": "JX 703",
+            "depart_at": "2027-05-13 15:45",
+            "arrive_at": "2027-05-13 17:35",
+            "price_raw": 92700,
+            "price_per_person": 15450,
+            "suspect": false
+          }
+        }
+      ]
+    }
+  ]
+}

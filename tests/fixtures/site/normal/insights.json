@@ -1,0 +1,55 @@
+{
+  "source": "made-up test data",
+  "updated_at": "2026-12-12T20:43:00+08:00",
+  "queries": {
+    "test-route-1p": {
+      "available": true,
+      "lowest_price": 9000,
+      "price_level": "typical",
+      "typical_price_range": [
+        8000,
+        15000
+      ],
+      "price_history": [
+        [
+          1796832000,
+          14400
+        ],
+        [
+          1796918400,
+          14400
+        ],
+        [
+          1797004800,
+          13000
+        ],
+        [
+          1797091200,
+          12100
+        ],
+        [
+          1797177600,
+          15600
+        ],
+        [
+          1797264000,
+          9800
+        ],
+        [
+          1797350400,
+          9500
+        ]
+      ]
+    },
+    "test-route-6p": {
+      "available": true,
+      "lowest_price": 54000,
+      "price_level": "low",
+      "typical_price_range": [
+        50000,
+        90000
+      ],
+      "price_history": []
+    }
+  }
+}

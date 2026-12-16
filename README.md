@@ -3,7 +3,7 @@
 機票價格追蹤：GitHub Actions 定時用 SerpApi（Google Flights）查價，記錄走勢、降價時通知。
 規格見 [`docs/PLAN.md`](docs/PLAN.md)，代理人規則見 [`AGENTS.md`](AGENTS.md)。
 
-目前是 0.2.0（PLAN §8 的 PR2）：手動查價 `probe`，加上每日排程查價 `fetch` 與 `data/` 紀錄。網站（PR3）與通知（PR4）還沒做。
+目前是 0.3.0（PLAN §8 的 PR3）：手動查價 `probe`、每日排程查價 `fetch` 與 `data/` 紀錄，加上手機網站（GitHub Pages、可加到主畫面）。通知（PR4）還沒做。
 
 ## 開發
 
@@ -12,6 +12,16 @@
 ```sh
 pip install -r requirements-dev.txt
 pytest                      # 測試不連網、不呼叫 SerpApi
+```
+
+網站的 JavaScript 測試在 `tests/js/`，`pytest` 會用 Node 執行（`node --test tests/js/*.test.js`）；本機沒有 Node 時跳過，CI 一定會跑。
+網站圖示由 `python scripts/make_icons.py` 產生（需要 Pillow，已列在 `requirements-dev.txt`）。
+
+本機看網站：把 `site/` 和三個資料檔放在同一個資料夾再開本機伺服器，例如
+
+```sh
+mkdir -p /tmp/site/data && cp -R site/. /tmp/site/ && cp data/latest.json data/insights.json data/observations.csv /tmp/site/data/
+python -m http.server 8000 -d /tmp/site   # 開 http://localhost:8000/
 ```
 
 ## 手動查價（probe）
@@ -54,3 +64,32 @@ pytest                      # 測試不連網、不呼叫 SerpApi
 - 排程用到的 secret 只有 `SERPAPI_KEY`，只在查價那一步使用。
 
 本機試跑（會呼叫 SerpApi、用掉額度，平常不需要）：`SERPAPI_KEY=... python -m tracker.update --data /tmp/data`。
+
+## 手機網站（GitHub Pages）
+
+`site/` 是純 HTML/CSS/JS 的手機網站（不用 build），由 `.github/workflows/pages.yml` 部署到 GitHub Pages：
+
+- 首頁：最低每人價（航空、航班、時間）、星宇每人價、6 人總價、6 人查詢比 1 人查詢每人貴多少、最後更新時間（台灣時間）。
+- 走勢圖：「全部最低」與「星宇」兩條線，可切換 1 人／6 人，縱軸一律是每人來回價（`observations.csv`）。
+- Google 歷史價格圖：只在該查詢有 `price_history` 時顯示；那是 Google 的「所有航空最低價」，不是星宇。
+- 航班列表與固定提醒：查詢價不等於結帳價；廉航行李、選位、刷卡手續費可能另計；回程航班未顯示。
+- 查無直飛時圖上斷線、不畫成 0；超過 36 小時沒更新會顯示警告；網路 4 秒沒回應或離線時顯示上次存下的資料並標示「離線資料」。
+
+部署時機：`site/` 或 `VERSION` 變更推到 `main`、`fetch` 成功之後、手動執行。只部署 `site/` 與
+`data/latest.json`、`data/insights.json`、`data/observations.csv`，`usage.json` 不公開。頁面有 `noindex`，搜尋引擎不收錄。
+
+### 上線順序
+
+1. 合併這個 PR。
+2. 把 repo 改成公開（Settings → General → Danger Zone → Change visibility）。免費方案的 Pages 只能用在公開 repo。
+3. Settings → Pages，Source 選「GitHub Actions」。
+4. 手動執行 pages：「Actions」→「pages」→「Run workflow」。完成後網址會出現在那次執行的頁面（`deploy` 工作）。
+
+在第 3 步之前，`fetch` 成功後自動觸發的 pages 會失敗（Pages 還沒啟用），不影響查價，完成第 3、4 步後就正常。
+
+### 加到手機主畫面
+
+- Android（Chrome）：打開網站 → 右上角「⋮」→「安裝應用程式」（或「加到主畫面」）→「安裝」。
+- iPhone（Safari）：打開網站 → 下方「分享」按鈕 →「加入主畫面」→「新增」。要用 Safari 開，其他瀏覽器可能沒有這個選項。
+
+加到主畫面後會像 App 一樣全螢幕開啟；沒有網路時會顯示上次存下的資料。

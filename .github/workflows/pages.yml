@@ -1,0 +1,70 @@
+name: pages
+
+# 手機網站部署到 GitHub Pages（docs/PLAN.md §6、§8 PR3）。
+# 觸發：site/ 變更推到 main、fetch 成功之後、手動執行。
+# 只部署 site/ 與 data/ 的 latest.json、insights.json、observations.csv；usage.json 不部署。
+# 上線前 repo 要先改成公開，並在 Settings → Pages 的 Source 選 GitHub Actions（README）。
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "VERSION"
+      - ".github/workflows/pages.yml"
+  # fetch 用 GITHUB_TOKEN 推的 commit 不會觸發 push 事件，所以接在 fetch 後面跑
+  workflow_run:
+    workflows: [fetch]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    # fetch 失敗（只更新 usage.json）時不部署
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main   # workflow_run 要拿到 fetch 剛 commit 的最新 data/
+
+      - name: Assemble site/ + the three data files
+        run: |
+          mkdir -p _site/data
+          cp -R site/. _site/
+          for f in latest.json insights.json observations.csv; do
+            if [ -f "data/$f" ]; then cp "data/$f" "_site/data/$f"; fi
+          done
+          # 只允許這三個資料檔（usage.json 等不得部署）
+          extra=$(find _site/data -type f ! -name latest.json ! -name insights.json ! -name observations.csv)
+          if [ -n "$extra" ]; then echo "::error::unexpected data files: $extra"; exit 1; fi
+
+      - name: Stamp the service worker with VERSION
+        # 快取名稱 fpt-v{VERSION} 只由 VERSION 檔決定，不在 sw.js 手動維護
+        run: |
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::VERSION 格式錯誤：$VERSION"; exit 1; }
+          sed -i "s/__FPT_VERSION__/${VERSION}/" _site/sw.js
+          grep -q "const VERSION = \"${VERSION}\";" _site/sw.js || { echo "::error::sw.js 版本字串沒有寫入"; exit 1; }
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4
