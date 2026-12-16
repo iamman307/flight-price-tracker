@@ -76,9 +76,10 @@
 
   /**
    * ts: ms per point; lines: [{key, cls, values, suspect}]; gaps: ms of "no nonstop" fetches;
-   * marks: [{line, i, text, cls}] labelled points.
+   * marks: [{line, i, text, cls}] labelled points; sparse: over FT.DOT_LIMIT points draw only
+   * suspect, latest and lone dots (trend chart).
    */
-  function drawChart(box, { ts, lines, gaps, marks, label }) {
+  function drawChart(box, { ts, lines, gaps, marks, label, sparse }) {
     const width = Math.max(240, Math.floor(box.clientWidth || 320));
     const height = 220;
     const L = FT.chartLayout({ ts, lines, width, height });
@@ -105,7 +106,8 @@
       for (const path of line.paths) {
         root.append(svg("polyline", { class: "line " + cls, points: path.map((p) => p.join(",")).join(" ") }));
       }
-      for (const d of line.dots) {
+      const dots = sparse ? FT.visibleDots(line.dots, lines[li].values, ts.length) : line.dots;
+      for (const d of dots) {
         const c = svg("circle", { class: "dot " + cls + (d.suspect ? " suspect" : ""), cx: d.x, cy: d.y,
                                   r: d.suspect ? 5.5 : (lines[li].dotR || 3) });
         c.append(svg("title", null, FT.fmtTW(ts[d.i]) + " " + FT.fmtPrice(d.v) + (d.suspect ? "（變動超過 40%，待確認）" : "")));
@@ -203,6 +205,7 @@
       ],
       gaps: series.filter((p) => p.noNonstop).map((p) => p.t),
       label: v.adults + " 人查詢的每人來回價走勢",
+      sparse: true,
     });
     const parts = [];
     if (!drawn) parts.push("這段期間都" + FT.NO_NONSTOP + "，沒有價格可畫。");

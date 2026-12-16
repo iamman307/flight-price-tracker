@@ -3,7 +3,7 @@
 機票價格追蹤：GitHub Actions 定時用 SerpApi（Google Flights）查價，記錄走勢、降價時通知。
 規格見 [`docs/PLAN.md`](docs/PLAN.md)，代理人規則見 [`AGENTS.md`](AGENTS.md)。
 
-目前是 0.3.0（PLAN §8 的 PR3）：手動查價 `probe`、每日排程查價 `fetch` 與 `data/` 紀錄，加上手機網站（GitHub Pages、可加到主畫面）。通知（PR4）還沒做。
+目前是 0.4.0（PLAN §8 的 PR4）：手動查價 `probe`、每日排程查價 `fetch` 與 `data/` 紀錄、手機網站（GitHub Pages、可加到主畫面），加上 ntfy 降價推播。
 
 ## 開發
 
@@ -54,6 +54,7 @@ python -m http.server 8000 -d /tmp/site   # 開 http://localhost:8000/
 | `data/latest.json` | 最新一次成功查詢的狀態（給 PR3 的網站讀） |
 | `data/insights.json` | Google 提供的價格資訊（`price_level`、`typical_price_range`、`price_history`），與自己的紀錄分開 |
 | `data/usage.json` | 當月（台灣時間）已用請求次數，含重試 |
+| `data/alert_state.json` | 推播狀態（連續失敗次數、各規則上次通知的價格＝新低的基準價），不含主題、不部署 |
 
 - 價格口徑：`price` 是全部乘客的來回總價（`config/routes.yml` 的 `price_basis: total`），
   每人價 = 總價 ÷ 人數，四捨五入到整數。
@@ -61,9 +62,37 @@ python -m http.server 8000 -d /tmp/site   # 開 http://localhost:8000/
   標籤 `fetch-broken` 的 Issue；下一次查詢成功時自動關閉。
 - 額度：查詢前先確認本次最多 4 個請求不會讓當月超過 230 次，會超過就不查並開 Issue。
 - 購票後把 `config/routes.yml` 的 `purchased` 改成 `true`，或台灣日期到出發日當天起，排程就不再發請求。
-- 排程用到的 secret 只有 `SERPAPI_KEY`，只在查價那一步使用。
+- 排程用到的 secret：`SERPAPI_KEY` 只在查價那一步使用；`NTFY_TOPIC`、`NTFY_SERVER` 只在通知那一步使用。
 
 本機試跑（會呼叫 SerpApi、用掉額度，平常不需要）：`SERPAPI_KEY=... python -m tracker.update --data /tmp/data`。
+
+## 降價推播（ntfy）
+
+`fetch` 查價之後、commit 之前執行 `python -m tracker.notify`（查價失敗也會執行），符合規則就用
+[ntfy](https://ntfy.sh) 推一則通知到手機，同次的多項合併成一則，點通知會開網站。規則（PLAN §5）：
+
+- 一律用 6 人查詢的每人價。`price_basis` 未確認、已購票或到出發日時不發價格通知。
+- **新低**：追蹤滿 7 天後，比基準價低 3% 以上。基準價一開始是前 7 天的最低每人價，成功通知後改成那次的價格，只降不升；
+  所以連續小跌累積到 3% 也會通知，反彈後再跌回同價不會重複通知。
+- **星宇降價**：追蹤滿 7 天後，比過去 7 天星宇中位數低 5% 以上。
+- **目標價**：`config/routes.yml` 的 `target_price`（每人價）有填才檢查，低於或等於就通知，不必等 7 天。
+- 這次的點標 `suspect` 就不通知，也不改基準價；首週最低與中位數不算 `suspect` 的點。
+- 星宇降價與目標價通知過後，要比上次通知價再低 3% 以上，或價格回到門檻以上又再次觸發，才再通知。
+- 送出失敗或沒設定 `NTFY_TOPIC` 都不算通知過，下次仍成立就補送。
+- **抓取中斷**：查價連續失敗 2 次（額度不足也算）通知一次，恢復後再通知一次。
+
+通知沒送出不影響資料 commit，也不會讓 `fetch` 失敗。沒設定 `NTFY_TOPIC` 時直接略過。
+
+### 設定步驟
+
+1. 手機安裝 ntfy App（Android：Google Play 或 F-Droid；iPhone：App Store），按「+」訂閱一個主題。
+   主題名稱就是密碼，請用別人猜不到的長字串，不要寫進 repo、網站或任何公開的地方。
+   沿用 pc-price-tracker 的主題也可以，手機就不用重新訂閱。
+2. repo 的 Settings → Secrets and variables → Actions → New repository secret：
+   - `NTFY_TOPIC`：第 1 步的主題名稱（必要）。
+   - `NTFY_SERVER`：只有自架 ntfy 伺服器才要填，例如 `https://ntfy.example.com`；不填就用 `https://ntfy.sh`。
+3. 「Actions」→「ntfy-test」→「Run workflow」，手機應該收到「機票追蹤：測試通知」。
+   沒設定 `NTFY_TOPIC` 或送不出去時，這個工作會失敗，錯誤訊息寫原因（不會顯示主題）。
 
 ## 手機網站（GitHub Pages）
 
@@ -76,7 +105,7 @@ python -m http.server 8000 -d /tmp/site   # 開 http://localhost:8000/
 - 查無直飛時圖上斷線、不畫成 0；超過 36 小時沒更新會顯示警告；網路 4 秒沒回應或離線時顯示上次存下的資料並標示「離線資料」。
 
 部署時機：`site/` 或 `VERSION` 變更推到 `main`、`fetch` 成功之後、手動執行。只部署 `site/` 與
-`data/latest.json`、`data/insights.json`、`data/observations.csv`，`usage.json` 不公開。頁面有 `noindex`，搜尋引擎不收錄。
+`data/latest.json`、`data/insights.json`、`data/observations.csv`，`usage.json`、`alert_state.json` 不公開。部署第一次失敗時等 30 秒再試一次。頁面有 `noindex`，搜尋引擎不收錄。
 
 ### 上線順序
 

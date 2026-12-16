@@ -288,3 +288,32 @@ test("runs splits at nulls", () => {
   assert.deepEqual(FT.runs([1, 2, null, 3, null, null, 4, 5]), [[0, 1], [3], [6, 7]]);
   assert.deepEqual(FT.runs([null]), []);
 });
+
+// -- dots on long charts (T012 rule 11) --------------------------------------------
+
+test("visibleDots keeps every dot up to 60 points", () => {
+  const values = Array.from({ length: 60 }, (_, i) => 1000 + i);
+  const dots = values.map((v, i) => ({ i, suspect: false }));
+  assert.equal(FT.DOT_LIMIT, 60);
+  assert.equal(FT.visibleDots(dots, values, 60).length, 60);
+});
+
+test("visibleDots over 60 points keeps only suspect dots and the latest one", () => {
+  const values = Array.from({ length: 80 }, (_, i) => 1000 + i);
+  const dots = values.map((v, i) => ({ i, suspect: i === 50 }));
+  const kept = FT.visibleDots(dots, values, 80).map((d) => d.i);
+  assert.deepEqual(kept, [50, 79]);
+});
+
+test("visibleDots keeps a lone point between gaps so it does not vanish", () => {
+  const values = Array.from({ length: 80 }, (_, i) => 1000 + i);
+  values[29] = null; values[31] = null;              // point 30 stands alone
+  values[78] = null; values[79] = null;              // the line ends early
+  const dots = values.map((v, i) => ({ i, suspect: false })).filter((d) => values[d.i] != null);
+  const kept = FT.visibleDots(dots, values, 80).map((d) => d.i);
+  assert.deepEqual(kept, [30, 77]);
+});
+
+test("visibleDots with no dots", () => {
+  assert.deepEqual(FT.visibleDots([], [], 100), []);
+});

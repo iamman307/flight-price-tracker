@@ -79,7 +79,8 @@ def test_fetch_key_only_in_the_fetch_step():
     assert fetch["shell"] == "bash"  # pipefail: tee keeps the exit code
     assert "continue-on-error" not in fetch
     text = (WF / "fetch.yml").read_text(encoding="utf-8")
-    assert text.count("secrets.") == 1
+    assert text.count("secrets.") == 3  # SERPAPI_KEY here, NTFY_TOPIC and NTFY_SERVER in the notify step
+    assert text.count("secrets.SERPAPI_KEY") == 1
 
 
 def test_fetch_commits_only_data_even_after_a_failure():
@@ -169,3 +170,84 @@ def test_fetch_is_not_changed_by_pages():
     # pages follows fetch through workflow_run; fetch.yml itself has no deploy step
     text = (WF / "fetch.yml").read_text(encoding="utf-8")
     assert "pages" not in text.lower()
+
+
+# -- ntfy notifications (T012) ----------------------------------------------------
+
+def test_fetch_notify_step_runs_after_the_query_and_before_the_commit():
+    st = steps(load("fetch.yml"))
+    names = [s.get("id") or s.get("name") or s.get("run", "") for s in st]
+    (notify,) = [s for s in st if "tracker.notify" in s.get("run", "")]
+    i_update = next(i for i, s in enumerate(st) if s.get("id") == "update")
+    i_notify = st.index(notify)
+    i_commit = next(i for i, s in enumerate(st) if "git commit" in s.get("run", ""))
+    assert i_update < i_notify < i_commit, names
+    assert notify["if"] == "${{ !cancelled() }}"      # also after a failed query
+    assert notify["continue-on-error"] is True        # never fails the job or blocks the commit
+    assert notify["run"].strip() == 'python -m tracker.notify --fetch-result "$FETCH_RESULT"'
+    assert notify["env"] == {
+        "NTFY_TOPIC": "${{ secrets.NTFY_TOPIC }}",
+        "NTFY_SERVER": "${{ secrets.NTFY_SERVER }}",
+        "FETCH_RESULT": "${{ steps.update.outputs.result || 'failed' }}",
+    }
+    assert "timeout-minutes" in notify
+
+
+def test_ntfy_secrets_only_in_the_notify_steps():
+    for path in WF.glob("*.yml"):
+        doc = load(path.name)
+        for job in doc["jobs"].values():
+            for s in job["steps"]:
+                if "NTFY" in str(s.get("env", {})):
+                    assert "tracker.notify" in s.get("run", ""), (path.name, s)
+        if path.name not in ("fetch.yml", "ntfy-test.yml"):
+            assert "NTFY" not in path.read_text(encoding="utf-8"), path.name
+    # env at workflow or job level would hand the topic to every step
+    for name in ("fetch.yml", "ntfy-test.yml"):
+        doc = load(name)
+        assert "env" not in doc
+        assert all("env" not in job for job in doc["jobs"].values())
+
+
+def test_ntfy_test_is_manual_read_only_and_fails_on_errors():
+    doc = load("ntfy-test.yml")
+    assert list(doc["on"]) == ["workflow_dispatch"]
+    assert doc["permissions"] == {"contents": "read"}
+    assert python_versions(doc) == ["3.12"]
+    st = steps(doc)
+    (send,) = [s for s in st if "tracker.notify" in s.get("run", "")]
+    assert send["run"].strip() == "python -m tracker.notify --test"
+    assert send["env"] == {"NTFY_TOPIC": "${{ secrets.NTFY_TOPIC }}", "NTFY_SERVER": "${{ secrets.NTFY_SERVER }}"}
+    assert "continue-on-error" not in send and "if" not in send  # a missing topic or failed send fails the job
+    text = (WF / "ntfy-test.yml").read_text(encoding="utf-8")
+    assert text.count("secrets.") == 2
+
+
+def test_pages_retries_deploy_once_after_30_seconds():
+    st = steps(load("pages.yml"))
+    deploys = [s for s in st if s.get("uses", "").startswith("actions/deploy-pages@")]
+    assert [d["id"] for d in deploys] == ["deploy", "deploy_retry"]
+    first, retry = deploys
+    assert first["continue-on-error"] is True
+    assert "if" not in first
+    assert retry["if"] == "${{ steps.deploy.outcome == 'failure' }}"
+    assert "continue-on-error" not in retry  # the second failure fails the job
+    (wait,) = [s for s in st if s.get("run", "").strip() == "sleep 30"]
+    assert wait["if"] == retry["if"]
+    assert st.index(first) < st.index(wait) < st.index(retry)
+    (job,) = load("pages.yml")["jobs"].values()
+    assert job["environment"]["url"] == "${{ steps.deploy.outputs.page_url || steps.deploy_retry.outputs.page_url }}"
+
+
+def test_alert_state_is_not_deployed(tmp_path):
+    import subprocess
+    st = steps(load("pages.yml"))
+    (assemble,) = [s for s in st if "_site" in s.get("run", "") and "cp " in s.get("run", "")]
+    (tmp_path / "site").mkdir()
+    (tmp_path / "site" / "index.html").write_text("x", encoding="utf-8")
+    (tmp_path / "data").mkdir()
+    for name in ("latest.json", "insights.json", "observations.csv", "alert_state.json"):
+        (tmp_path / "data" / name).write_text("{}", encoding="utf-8")
+    proc = subprocess.run(["bash", "-e", "-c", assemble["run"]], cwd=tmp_path, capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    assert not (tmp_path / "_site" / "data" / "alert_state.json").exists()

@@ -66,12 +66,12 @@ footer p { margin: .3rem 0; }
 
 .legend { list-style: none; padding: 0; margin: .3rem 0 0; display: flex; flex-wrap: wrap; gap: .2rem .9rem;
           font-size: .76rem; color: var(--muted); }
-.legend li { display: inline-flex; align-items: center; gap: .3rem; }
+.legend li { display: inline-flex; align-items: center; gap: .3rem; white-space: nowrap; line-height: 1.4; }
 .key { display: inline-block; width: 1.4rem; height: 0; border-top: 2.5px solid; }
 .k-all { border-color: var(--accent); }
 .k-jx { border-color: var(--jx); border-top-style: dashed; }
 .k-suspect { width: .7rem; height: .7rem; border: 2.5px solid var(--suspect); border-radius: 50%; }
-.k-gap { width: auto; border: 0; font-weight: 700; }
+.k-gap { width: 1.4rem; height: auto; border: 0; font-weight: 700; line-height: 1; text-align: center; }
 .note, .source { color: var(--muted); font-size: .8rem; margin: .3rem 0 0; }
 .source { margin: -.2rem 0 .3rem; font-weight: 600; }
 
