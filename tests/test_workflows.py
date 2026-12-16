@@ -58,3 +58,44 @@ def test_test_workflow():
 def test_no_pull_request_target_anywhere():
     for path in WF.glob("*.yml"):
         assert "pull_request_target" not in path.read_text(encoding="utf-8"), path.name
+
+
+def test_fetch_schedule_and_permissions():
+    doc = load("fetch.yml")
+    assert set(doc["on"]) == {"schedule", "workflow_dispatch"}
+    assert doc["on"]["schedule"] == [{"cron": "43 0,12 * * *"}]
+    assert doc["permissions"] == {"contents": "write", "issues": "write"}
+    assert doc["concurrency"] == {"group": "fetch", "cancel-in-progress": False}
+    assert python_versions(doc) == ["3.12"]
+
+
+def test_fetch_key_only_in_the_fetch_step():
+    st = steps(load("fetch.yml"))
+    with_key = [s for s in st if "SERPAPI_KEY" in str(s.get("env", {}))]
+    assert len(with_key) == 1
+    (fetch,) = with_key
+    assert fetch["id"] == "update" and "python -m tracker.update" in fetch["run"]
+    assert fetch["env"] == {"SERPAPI_KEY": "${{ secrets.SERPAPI_KEY }}"}
+    assert fetch["shell"] == "bash"  # pipefail: tee keeps the exit code
+    assert "continue-on-error" not in fetch
+    text = (WF / "fetch.yml").read_text(encoding="utf-8")
+    assert text.count("secrets.") == 1
+
+
+def test_fetch_commits_only_data_even_after_a_failure():
+    st = steps(load("fetch.yml"))
+    (commit,) = [s for s in st if "git commit" in s.get("run", "")]
+    assert commit["if"] == "${{ !cancelled() }}"  # usage.json is committed when the fetch failed
+    adds = [line.strip() for line in commit["run"].splitlines() if line.strip().startswith("git add")]
+    assert adds == ["git add -- data"]
+
+
+def test_fetch_broken_issue_is_opened_and_closed():
+    st = steps(load("fetch.yml"))
+    (opener,) = [s for s in st if "gh issue create" in s.get("run", "")]
+    assert opener["if"] == "${{ failure() }}"
+    assert "fetch-broken" in opener["run"] and "gh issue comment" in opener["run"]
+    (closer,) = [s for s in st if "gh issue close" in s.get("run", "")]
+    assert closer["if"] == "${{ success() && steps.update.outputs.fetched == 'true' }}"
+    assert "labels=fetch-broken" in closer["run"]
+    assert opener["env"]["GH_TOKEN"] == closer["env"]["GH_TOKEN"] == "${{ github.token }}"

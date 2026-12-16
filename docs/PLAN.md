@@ -1,4 +1,4 @@
-# 機票價格追蹤 flight-price-tracker：開發計畫 v1（2026-12-16）
+# 機票價格追蹤 flight-price-tracker：開發計畫 v1.1（2026-12-16）
 
 放在 repo 的 `docs/PLAN.md`。標「待實測」的項目在驗證前不得當成事實寫進程式。
 
@@ -10,7 +10,7 @@
 | 航空公司 | 全部直飛航空都記錄，星宇（JX）獨立標示 | 使用者慣搭星宇 |
 | 人數 | 同時查 1 人與 6 人 | Claude 建議 |
 | 目標價 | 未定。先收資料，之後再設 | 使用者已定 |
-| repo | `iamman307/flight-price-tracker`，先私有，PR4 要開 GitHub Pages 時再由使用者改成公開 | 使用者已定 |
+| repo | `iamman307/flight-price-tracker`，先私有，PR3 要開 GitHub Pages 時再由使用者改成公開 | 使用者已定 |
 | 通知 | ntfy，沿用 pc-price-tracker 的做法 | 使用者已定 |
 | 資料來源 | SerpApi 的 Google Flights API，免費方案每月 250 次 | Claude 建議 |
 | 手機 App | PWA（GitHub Pages，加到主畫面），不做 APK | Claude 建議 |
@@ -26,9 +26,10 @@
 
 - 用量：2 查詢 × 2 次 × 31 天 = **124 次/月**，剩 126 次給測試與第二條航線。
 - 星宇不另外查，從同一份結果篩 JX，不多花額度。
-- `data/usage.json` 記錄當月已用次數。達 230 次就停止查詢並開 Issue，不得繼續打。
-- 失敗最多重試 1 次，重試也計入用量。
-- 出發日過後，或設定檔標成 `purchased: true`，就自動停查。
+- `data/usage.json` 記錄當月已用次數，月份以台灣時間計算，新的月份從 0 開始。
+- 查詢前先確認本次最多請求數（查詢數 ×（1＋重試次數），目前 2 × 2 = 4）不會讓當月超過 230 次；會超過就不查詢、工作失敗並開 Issue，不得繼續打。
+- 失敗最多重試 1 次，重試也計入用量。任一查詢失敗就停止，不再送後面的查詢。
+- 台灣日期到出發日當天起，或設定檔標成 `purchased: true`，就不發請求並正常結束。
 
 請求參數：`engine=google_flights`、`departure_id=TPE`、`arrival_id=DAD`、`outbound_date`、`return_date`、
 `type=1`（來回）、`stops=1`（只看直飛）、`adults`、`currency=TWD`、`hl=zh-TW`、`gl=tw`。
@@ -46,20 +47,36 @@
 結論寫進 `config/routes.yml` 的 `price_basis`（`total` 或 `per_person`）。
 `price_basis` 未設定時，網站顯示「價格口徑未確認」，並且**不發任何價格通知**。
 
+### 實測結論（2026-12-16，probe 加上使用者核對 Google Flights 網頁）
+
+| # | 結論 |
+|---|---|
+| V1 | `price` 是來回總價。 |
+| V2 | `adults=6` 的 `price` 是 6 人總價。`price_basis` 填 `total`（全部乘客的來回總價）。 |
+| V3 | 回程直飛只驗證過 IT（台灣虎航）；其他航空的回程是否也限制為直飛尚未驗證。 |
+| V4 | 去程直飛有 IT、BR、CI、JX 四家。 |
+| V5 | `TWD` 與 `zh-TW` 正常。 |
+
+每人價格：`price_per_person = price_raw ÷ adults`，四捨五入到整數（.5 進位）。
+
 ## 3. 資料格式
 
 - `config/routes.yml`：航線、日期、人數、直飛、目標價（可空白）、`price_basis`、`purchased`。
 - `data/observations.csv`：每次查詢、每個直飛去程航班一列。
-  欄位：`ts,query_id,airline,flight_number,depart_at,arrive_at,price_raw,price_per_person`。`ts` 用 ISO 8601，+08:00。
-- `data/latest.json`：最新狀態，給前端讀。
-- `data/insights.json`：API 提供的 `price_level`、`typical_price_range`、`price_history`。標明來源是 Google，與自己累積的紀錄分開畫。
-- `data/usage.json`：當月查詢次數。
+  欄位：`ts,query_id,airline,flight_number,depart_at,arrive_at,price_raw,price_per_person,status,suspect`。`ts` 用 ISO 8601，+08:00。
+  - `status`：`ok`，或 `no_nonstop`（查無直飛）。查無直飛也記一列，航班與價格欄留空，不寫 0、不沿用舊價。
+  - `suspect`：`true`／`false`，見 §4。
+  - `depart_at`、`arrive_at` 是 API 給的當地時間字串，照原樣保存。
+- `data/latest.json`：最新一次成功查詢的狀態，給前端讀：`updated_at`（最後成功更新時間）、航線、`price_basis`，每個查詢的 `status`、直飛航班（依價格排序）、`cheapest`、`cheapest_jx`（星宇）。
+- `data/insights.json`：API 提供的 `price_level`、`typical_price_range`、`price_history`（另存 `lowest_price`）。標明來源是 Google，與自己累積的紀錄分開畫。缺少 `price_insights` 不算失敗，該查詢記 `available: false`。
+- `data/usage.json`：當月查詢次數（`month`、`count`、`limit`、`updated_at`）。
+- 兩個查詢都成功才寫 `observations.csv`、`latest.json`、`insights.json`；任一失敗只更新 `usage.json`。
 
 ## 4. 防呆
 
-- API 錯誤、回應格式不符：工作失敗，不寫價格資料，開或更新 `fetch-broken` Issue。
+- API 錯誤、回應格式不符：工作失敗，不寫價格資料，開或更新同一個 `fetch-broken` Issue；下一次查詢成功時自動關閉。
 - 「查無直飛」是有效結果，要記錄，不能當成 0 元，也不能沿用舊價。
-- 單次變動超過 40%：照記並標 `suspect`，該次不通知，下一次仍成立才通知。
+- 單次變動超過 40%（同一查詢、同一航班，與該航班上一次記錄的價格比；剛好 40% 不算）：照記並標 `suspect`，該次不通知，下一次仍成立才通知。
 - 網站顯示最後成功更新時間，超過 36 小時就顯示警告。
 
 ## 5. 通知規則（目標價未定時）
@@ -91,11 +108,10 @@
 
 | PR | 任務 | 內容 | 版本 | 過關條件 |
 |---|---|---|---|---|
-| 1 | T009 | 骨架、API client、手動執行的 `probe` workflow | 0.1.0 | 使用者能在手機按下 probe 並看到價格摘要 |
-| 2 | 待建 | 依實測結果寫 parser、trimmed fixture、測試 | 0.2.0 | V1 到 V5 都有結論 |
-| 3 | 待建 | 每日排程、寫入 data、額度與防呆 | 0.3.0 | 連續 3 天正常更新 |
-| 4 | 待建 | 網站與走勢圖、Pages、PWA（使用者先把 repo 改成公開） | 0.4.0 | 手機能安裝並開啟 |
-| 5 | 待建 | ntfy 通知與測試按鈕 | 0.5.0 | 手機收到測試通知 |
+| 1 | T009 | 骨架、API client、手動執行的 `probe` workflow | 0.1.0 | 使用者能在手機按下 probe 並看到價格摘要（已完成） |
+| 2 | T010 | 依實測結果寫 parser、每日排程、寫入 data、額度與防呆（原 PR2、PR3 合併） | 0.2.0 | 連續 3 天正常更新 |
+| 3 | 待建 | 網站與走勢圖、Pages、PWA（使用者先把 repo 改成公開） | 0.3.0 | 手機能安裝並開啟 |
+| 4 | 待建 | ntfy 通知與測試按鈕 | 0.4.0 | 手機收到測試通知 |
 
 每個 PR 經 Claude 審核、使用者合併後，才建立下一張任務單。
 
@@ -109,7 +125,7 @@
 
 ## 10. 風險
 
-- **隱私**：repo 在 PR4 改成公開後，出國日期、人數與先前全部 commit 都會公開。不寫姓名、住址、訂位代號。購票後可停止追蹤，但 git 歷史仍然看得到。
+- **隱私**：repo 在 PR3 改成公開後，出國日期、人數與先前全部 commit 都會公開。不寫姓名、住址、訂位代號。購票後可停止追蹤，但 git 歷史仍然看得到。
 - **來源**：SerpApi 是擷取 Google Flights 結果的第三方服務，額度、格式或服務都可能改變。client 與 parser 分開，方便替換。
 - **6 人票價**：便宜艙位不足 6 席時，6 人查詢可能比 1 人查詢貴。分開訂也許較便宜，但航班異動時不會一起處理。
 - **排程**：GitHub cron 可能延遲，不適合抓限時快閃價。
