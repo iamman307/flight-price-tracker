@@ -1,8 +1,11 @@
 # 航線設定（docs/PLAN.md §1、§3）
 #
-# price_basis：price 是 total（總價）還是 per_person（每人價），V1、V2 實測後才填，空白＝未確認。
+# price_basis：API 的 price 是 total（總價）還是 per_person（每人價），空白＝未確認。
+#   V1、V2 已實測（2026-12-16，probe 加上使用者核對網頁）：total。
+#   price_per_person = price_raw ÷ adults，四捨五入到整數。
 # target_price：目標價，未定就空白。
-# purchased：購票後改成 true，之後的排程會停查（PR3 實作）。
+# purchased：購票後改成 true，排程就不再發請求（tracker/update.py）。
+#   台灣日期到出發日（outbound_date）當天起也自動停查。
 # 參數對應 SerpApi Google Flights：departure_id、arrival_id、outbound_date、return_date、
 # currency、hl、gl；nonstop: true 會送 stops=1（只看直飛），來回固定送 type=1。
 
@@ -16,7 +19,7 @@ routes:
     currency: TWD
     hl: zh-TW
     gl: tw
-    price_basis:
+    price_basis: total  # 全部乘客的來回總價（adults=6 時是 6 人來回總價）
     target_price:
     purchased: false
     queries:

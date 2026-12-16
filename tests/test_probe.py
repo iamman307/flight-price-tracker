@@ -56,7 +56,8 @@ def test_config_matches_plan():
     assert (ROUTE["outbound_date"], ROUTE["return_date"]) == ("2027-05-13", "2027-05-18")
     assert ROUTE["nonstop"] is True
     assert (ROUTE["currency"], ROUTE["hl"], ROUTE["gl"]) == ("TWD", "zh-TW", "tw")
-    assert ROUTE["price_basis"] is None and ROUTE["target_price"] is None
+    assert ROUTE["price_basis"] == "total"  # V1, V2 confirmed 2026-12-16
+    assert ROUTE["target_price"] is None
     assert ROUTE["purchased"] is False
     assert [(q["query_id"], q["adults"]) for q in ROUTE["queries"]] == [
         ("dad-202705-1p", 1), ("dad-202705-6p", 6)]

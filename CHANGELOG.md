@@ -2,6 +2,41 @@
 
 格式參考 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/)，版本採 [SemVer](https://semver.org/lang/zh-TW/)。
 
+## [0.2.0] - 2026-12-16
+### Added
+- `tracker/parse.py`：把 SerpApi 來回查詢的回應解析成直飛去程航班（best_flights + other_flights，依價格排序）。
+  - 只收 1 個航段的選項；多段選項、沒有價格的選項略過並寫進 log。有直飛但全部沒有價格、
+    缺 best_flights 與 other_flights、價格不是正整數、航段缺欄位都算格式不符（工作失敗）。
+  - 同一查詢中同一航班重複出現時，保留 price 最低的那一筆，並在 log 註明保留與捨棄的價格。
+  - 巢狀欄位（`search_metadata`、`price_insights`、選項、航段、`departure_airport`、`arrival_airport`）
+    不是物件時一律丟 `ParseError`，不會出現 `AttributeError`。缺少 `price_insights` 仍不算失敗。
+  - 「hasn't returned any results」或兩個列表都是空的 → `no_nonstop`。
+  - `per_person()`：`price_basis: total` 時 price_raw ÷ adults，四捨五入到整數（.5 進位，不用銀行家捨入）。
+- `tracker/update.py`：排程查價與寫入 `data/`。
+  - `observations.csv`（PLAN §3 欄位，另加 `status`、`suspect`）、`latest.json`、`insights.json`、`usage.json`。
+  - 查無直飛記一列、價格留空；同一查詢同一航班比上一次記錄變動超過 40% 標 `suspect`，照樣記錄。
+  - 兩個查詢都成功才寫價格資料；任一失敗就停止（不送後面的查詢），只更新 `usage.json`，exit 1。
+  - 開始查詢後，不論發生哪種例外，都先把已發出的請求數寫進 `usage.json` 再讓工作失敗，價格資料不變。
+    未預期的例外只記錄例外類型，不印內容（避免帶出網址或金鑰）。
+  - 額度：每個請求（含重試）計入當月（台灣時間）`usage.json`；查詢前先確認最壞情況（4 次）不會超過 230，
+    會超過就不查、exit 1；client 另有硬上限，不會超過剩餘額度。
+  - `purchased: true` 或台灣日期已到出發日：不發請求，exit 0。
+  - 結果寫進 `GITHUB_OUTPUT`（`result`、`fetched`）與 Step Summary；log 不含金鑰與網址。
+- `.github/workflows/fetch.yml`：cron `43 0,12 * * *` 加手動執行；permissions 只有 `contents: write`、
+  `issues: write`；concurrency 同時只跑一個；`SERPAPI_KEY` 只給查價步驟；只 commit `data/`
+  （查價失敗時也 commit `usage.json`）；失敗時開啟或更新 `fetch-broken` Issue，下一次查詢成功時自動關閉。
+- 測試：parser、1 人與 6 人換算、查無直飛、第二個查詢失敗時價格資料不變、40% 門檻、額度上限、
+  台灣時間跨月歸零、已購票、出發日已到、缺 price_insights、連續執行兩次累加、fetch workflow 設定；
+  同航班重複（先貴後便宜、先便宜後貴）都留最低價、`departure_airport` 是字串與查詢途中發生未預期例外時
+  工作失敗、價格資料不變、`usage.json` 有計入且 log 不含金鑰。
+
+### Changed
+- `config/routes.yml`：`price_basis: total`（全部乘客的來回總價），依 2026-12-16 實測結果。
+- `docs/PLAN.md`：寫入 V1–V5 實測結論、資料欄位與防呆細節；原 PR2、PR3 合併為 PR2（0.2.0），
+  後面改成 PR3 網站（0.3.0）、PR4 通知（0.4.0）；repo 改公開的時間點改為 PR3。
+- `AGENTS.md`：公開時間點改為 PR3，額度與 V1–V5 的說明同步更新。
+- `README.md`：加上排程查價與 data/ 的說明。
+
 ## [0.1.0] - 2026-12-16
 ### Added
 - 專案骨架：`VERSION`、`requirements.txt`（requests、pyyaml）、`requirements-dev.txt`（pytest）、`pytest.ini`、`.gitignore`。

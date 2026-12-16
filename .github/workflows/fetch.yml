@@ -1,0 +1,95 @@
+name: fetch
+
+# 每日排程查價（docs/PLAN.md §1、§3、§4），台灣時間約 08:43 與 20:43（GitHub 排程可能延遲）。
+# 也可以手動執行：Actions → fetch → Run workflow（會用掉額度，計入 data/usage.json）。
+# - 已購票（purchased: true）或台灣日期已到出發日：不發請求，正常結束。
+# - 額度：查詢前先確認本次最多請求數不會讓當月超過 230 次，會超過就不查、工作失敗並開 Issue。
+# - 任一查詢失敗：價格資料不動，只寫 usage.json，工作失敗，開啟或更新 fetch-broken Issue。
+# - 下一次查詢成功時自動關閉 fetch-broken Issue。
+# 只 commit data/。
+on:
+  schedule:
+    - cron: "43 0,12 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write   # commit data/
+  issues: write     # fetch-broken issue
+
+concurrency:
+  group: fetch
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Fetch prices and update data/
+        id: update
+        shell: bash  # -eo pipefail：tee 不會吃掉 exit code
+        env:
+          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+        run: python -m tracker.update 2>&1 | tee "$RUNNER_TEMP/update.log"
+
+      - name: Commit data/ (usage.json is committed even when the fetch failed)
+        if: ${{ !cancelled() }}
+        env:
+          RESULT: ${{ steps.update.outputs.result || 'failed' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          [ -d data ] || { echo "no data/ yet"; exit 0; }
+          git add -- data
+          git diff --cached --quiet && { echo "nothing to commit"; exit 0; }
+          git commit -m "data: 排程查價 $(TZ=Asia/Taipei date '+%Y-%m-%d %H:%M') ($RESULT)"
+          for i in 1 2 3; do
+            git pull --rebase --quiet && git push && exit 0
+            sleep 5
+          done
+          exit 1
+
+      - name: Close the fetch-broken issue
+        if: ${{ success() && steps.update.outputs.fetched == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          for NUM in $(gh api "repos/$REPO/issues?labels=fetch-broken&state=open&per_page=100" --jq '.[].number'); do
+            gh issue close "$NUM" --repo "$REPO" --comment "排程查價恢復正常：$RUN_URL"
+          done
+
+      - name: Open or update the fetch-broken issue
+        if: ${{ failure() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          LOG="$RUNNER_TEMP/update.log"
+          {
+            echo "排程查價失敗：$RUN_URL"
+            echo
+            echo '```'
+            if [ -f "$LOG" ]; then tail -n 30 "$LOG"; else echo "(update 步驟之前就失敗了)"; fi
+            echo '```'
+          } > "$RUNNER_TEMP/body.md"
+          gh api "repos/$REPO/labels" -f name=fetch-broken -f color=d73a4a \
+            -f description="排程查價失敗或額度將超過上限" >/dev/null 2>&1 || true
+          NUM=$(gh api "repos/$REPO/issues?labels=fetch-broken&state=open&per_page=1" --jq '.[0].number // empty')
+          if [ -n "$NUM" ]; then
+            gh issue comment "$NUM" --repo "$REPO" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh issue create --repo "$REPO" --title "機票排程查價失敗（fetch-broken）" \
+              --label fetch-broken --body-file "$RUNNER_TEMP/body.md"
+          fi
