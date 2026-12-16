@@ -263,15 +263,31 @@ def test_suspect_points_are_left_out_of_the_median(env):
 
 # -- rule 5: no repeat, re-arm, failed sends ----------------------------------------------
 
-def test_same_price_is_not_alerted_twice_but_a_lower_one_is(tmp_path):
+def test_target_alerts_again_only_three_percent_below_the_price_sent(tmp_path):
     e = Env(tmp_path, target="9500")
     now = e.add(0, flights=[("IT 1", 9400, False)])
     assert rules_of(e.run(now)[0]) == ["target"]
     now = e.add(0.5, flights=[("IT 1", 9400, False)])
     out, s, _ = e.run(now)
     assert out["candidates"] == [] and s.posts == []
-    now = e.add(1, flights=[("IT 1", 9300, False)])  # a new lower price
+    now = e.add(1, flights=[("IT 1", 9119, False)])  # 2.99% below 9400: not yet
+    out, s, _ = e.run(now)
+    assert out["candidates"] == [] and s.posts == []
+    now = e.add(1.5, flights=[("IT 1", 9118, False)])  # exactly 3% below 9400
     assert rules_of(e.run(now)[0]) == ["target"]
+    assert e.state()["rules"]["test-6p:target"]["notified_price"] == 9118
+
+
+def test_jx_alerts_again_only_three_percent_below_the_price_sent(env):
+    flat(env, 8, jx=12000)
+    now = env.add(8, flights=[("IT 1", 10000, False), ("JX 703", 11000, False)])
+    assert rules_of(env.run(now)[0]) == ["jx_drop"]
+    now = env.add(8.5, flights=[("IT 1", 10000, False), ("JX 703", 10671, False)])  # 2.99% below 11000
+    assert env.run(now)[0]["candidates"] == []
+    now = env.add(9, flights=[("IT 1", 10000, False), ("JX 703", 10670, False)])  # exactly 3% below
+    out, _, _ = env.run(now)
+    assert rules_of(out) == ["jx_drop"]
+    assert env.state()["rules"]["test-6p:jx_drop"]["notified_price"] == 10670
 
 
 def test_back_over_the_threshold_re_arms(tmp_path):
@@ -399,7 +415,7 @@ def test_everything_goes_in_one_message(tmp_path):
     msg = body["message"]
     assert "測試航空 IT 1｜每人 NT$9,000｜6 人總價 NT$54,000" in msg
     assert "星宇航空 JX 703｜每人 NT$11,000｜6 人總價 NT$66,000" in msg
-    assert "新低：比先前最低 NT$10,000 再低 10.0%（少 NT$1,000）" in msg
+    assert "新低：比追蹤首週最低 NT$10,000 低 10.0%（少 NT$1,000）" in msg
     assert "星宇降價：比過去 7 天中位數 NT$12,000 低 8.3%（少 NT$1,000）" in msg
     assert "到目標價：目標每人 NT$9,500，低 NT$500（5.3%）" in msg
     assert "查價連續失敗 2 次" in msg
@@ -569,3 +585,109 @@ def test_send_test_success(capsys):
     (p,) = s.posts
     assert p["url"] == "https://ntfy.sh" and p["json"]["topic"] == TOPIC
     assert p["json"]["click"] == "https://someone.github.io/flight-price-tracker/"
+
+
+# -- new low baseline (review of 2026-12-17) --------------------------------------------
+
+def test_new_low_failed_send_is_resent_at_the_same_price(env):
+    flat(env, 7)
+    now = env.add(7, flights=[("IT 1", 9000, False), ("JX 703", 12000, False)])
+    out, s, _ = env.run(now, session=FakeSession(status=502))
+    assert rules_of(out) == ["new_low"] and not out["sent"]
+    assert "test-6p:new_low" not in (env.state() or {"rules": {}})["rules"]  # baseline unchanged
+    now = env.add(7.5, flights=[("IT 1", 9000, False), ("JX 703", 12000, False)])  # same price again
+    out, s, _ = env.run(now)
+    assert rules_of(out) == ["new_low"] and out["sent"]
+    assert "比追蹤首週最低 NT$10,000 低 10.0%" in s.posts[0]["json"]["message"]
+    assert env.state()["rules"]["test-6p:new_low"]["notified_price"] == 9000
+
+
+def test_new_low_without_topic_keeps_the_baseline(env):
+    flat(env, 7)
+    now = env.add(7, flights=[("IT 1", 9000, False), ("JX 703", 12000, False)])
+    out, s, _ = env.run(now, topic="")
+    assert rules_of(out) == ["new_low"] and s.posts == []
+    now = env.add(7.5, flights=[("IT 1", 9000, False), ("JX 703", 12000, False)])
+    out, s, _ = env.run(now)
+    assert rules_of(out) == ["new_low"] and out["sent"]
+
+
+def test_small_drops_add_up_to_three_percent(env):
+    flat(env, 7)  # baseline 10000
+    now = env.add(7, flights=[("IT 1", 9800, False), ("JX 703", 12000, False)])  # -2%
+    out, s, _ = env.run(now)
+    assert out["candidates"] == [] and s.posts == []
+    now = env.add(8, flights=[("IT 1", 9604, False), ("JX 703", 12000, False)])  # another -2%: 3.96% in all
+    out, s, _ = env.run(now)
+    (c,) = out["candidates"]
+    assert c.rule == "new_low" and c.reference == 10000 and c.ref_kind == "first_week"
+    assert "比追蹤首週最低 NT$10,000 低 4.0%（少 NT$396）" in s.posts[0]["json"]["message"]
+
+
+def test_new_low_next_alert_is_against_the_price_sent(env):
+    flat(env, 7)
+    now = env.add(7, flights=[("IT 1", 9000, False), ("JX 703", 12000, False)])
+    env.run(now)
+    now = env.add(8, flights=[("IT 1", 8800, False), ("JX 703", 12000, False)])  # 2.2% below 9000
+    assert env.run(now)[0]["candidates"] == []
+    now = env.add(9, flights=[("IT 1", 8730, False), ("JX 703", 12000, False)])  # 3% below 9000
+    out, s, _ = env.run(now)
+    (c,) = out["candidates"]
+    assert c.reference == 9000 and c.ref_kind == "notified"
+    assert "新低：比上次通知價 NT$9,000 低 3.0%（少 NT$270）" in s.posts[0]["json"]["message"]
+
+
+def test_new_low_does_not_repeat_after_a_rebound(env):
+    flat(env, 7)
+    now = env.add(7, flights=[("IT 1", 9000, False), ("JX 703", 12000, False)])
+    assert rules_of(env.run(now)[0]) == ["new_low"]
+    now = env.add(8, flights=[("IT 1", 11000, False), ("JX 703", 12000, False)])  # back up
+    out, _, logs = env.run(now)
+    assert out["candidates"] == [] and not any("回到門檻以上" in x for x in logs)
+    assert env.state()["rules"]["test-6p:new_low"]["notified_price"] == 9000  # baseline never goes up
+    now = env.add(9, flights=[("IT 1", 9000, False), ("JX 703", 12000, False)])  # back to the same price
+    out, s, _ = env.run(now)
+    assert out["candidates"] == [] and s.posts == []
+
+
+def test_suspect_low_price_does_not_move_the_baseline(env):
+    flat(env, 7)
+    now = env.add(7, flights=[("IT 1", 5000, True), ("JX 703", 12000, False)])
+    out, s, _ = env.run(now)
+    assert out["candidates"] == [] and s.posts == []
+    assert env.state() is None or "test-6p:new_low" not in env.state()["rules"]
+    now = env.add(7.5, flights=[("IT 1", 5000, False), ("JX 703", 12000, False)])  # the price holds
+    out, s, _ = env.run(now)
+    (c,) = out["candidates"]
+    assert c.rule == "new_low" and c.reference == 10000
+    assert env.state()["rules"]["test-6p:new_low"]["notified_price"] == 5000
+
+
+def test_baseline_ignores_suspect_points_in_the_first_week(env):
+    env.add(0, flights=[("IT 1", 5000, True)])  # suspect: left out of the first-week lowest
+    for d in range(1, 7):
+        env.add(d, flights=[("IT 1", 10000, False)])
+    now = env.add(7, flights=[("IT 1", 9700, False)])
+    (c,) = env.run(now)[0]["candidates"]
+    assert c.reference == 10000
+
+
+def test_baseline_without_a_usable_first_week_point(env):
+    for d in range(7):
+        env.add(d, no_nonstop=True)
+    now = env.add(7, flights=[("IT 1", 10000, False)])  # first usable point: it becomes the baseline
+    out, s, _ = env.run(now)
+    assert out["candidates"] == [] and s.posts == []
+    now = env.add(8, flights=[("IT 1", 9701, False)])
+    assert env.run(now)[0]["candidates"] == []
+    now = env.add(9, flights=[("IT 1", 9700, False)])
+    (c,) = env.run(now)[0]["candidates"]
+    assert c.rule == "new_low" and c.reference == 10000 and c.ref_kind == "first_week"
+
+
+def test_first_week_ends_seven_days_after_the_first_record(env):
+    flat(env, 7)
+    env.add(7, flights=[("IT 1", 8000, False), ("JX 703", 12000, False)])  # day 7 is after the first week
+    now = env.add(8, flights=[("IT 1", 9700, False), ("JX 703", 12000, False)])
+    (c,) = env.run(now)[0]["candidates"]
+    assert c.reference == 10000  # day 7's 8000 was never sent, so the baseline stays 10000

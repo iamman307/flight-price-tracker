@@ -6,20 +6,25 @@ It never fails the job: any problem is logged (type only) and the exit code stay
 Price rules, always on the per-person price of the group query (the query with the most adults,
 6 people today), and only when price_basis is confirmed (total or per_person):
 
-a. new_low  — tracked for 7 days or more, and at least 3% below the previous lowest price.
+a. new_low  — tracked for 7 days or more, and at least 3% below the baseline. The baseline starts
+              as the lowest non-suspect price of the first 7 days (or, when there is none, the first
+              non-suspect point after them). Only a successful send moves it, down to the price that
+              was sent, and it is stored in alert_state.json. It never goes up, so new_low has no
+              re-arm, and small drops add up until they reach 3%.
 b. jx_drop  — tracked for 7 days or more, and the cheapest 星宇 (JX) flight is at least 5% below
               the median of 星宇 points in the 7 days before this point.
 c. target   — target_price (per person) is set and the price is at or below it. No 7-day wait.
 
 "This point" is the cheapest flight (all airlines, or JX only) of the latest run in
-observations.csv, as the site draws it. A suspect point is never alerted on. The previous lowest
-and the median leave out this point and every suspect point, so the next run can still alert when
-the price holds.
+observations.csv, as the site draws it. A suspect point is never alerted on and never moves the
+baseline. The first-week lowest and the median leave out this point and every suspect point, so the
+next run can still alert when the price holds.
 
-No repeat: once a rule has alerted, it alerts again only for a lower price, or after the price went
-back over the threshold (a non-suspect point where the rule does not hold re-arms it). A send that
-fails is not "alerted": the next run re-evaluates the latest point and sends if the rule still
-holds, or drops it if not.
+No repeat for b and c: once one has alerted, it alerts again only when the price is at least 3%
+below the price last sent, or after the price went back over the threshold (a non-suspect point
+where the rule does not hold re-arms it). A send that fails, or is skipped because NTFY_TOPIC is
+not set, is not "alerted": the state and the baseline stay as they were, and the next run sends if
+the rule still holds, or drops it if not.
 
 Fetch health: two failed runs in a row (quota included) send one alert; the next successful run
 after that sends one recovery alert. A skipped run (purchased, or the departure day has come)
@@ -63,6 +68,7 @@ NEW_LOW_PERCENT = 3     # a: at least 3% below the previous lowest
 JX_DROP_PERCENT = 5     # b: at least 5% below the 7-day median
 JX_WINDOW_DAYS = 7
 FAIL_ALERT_AFTER = 2    # failed runs in a row before the fetch alert
+REALERT_PERCENT = 3     # after an alert: at least 3% below the price last sent
 
 RULE_NEW_LOW = "new_low"
 RULE_JX_DROP = "jx_drop"
@@ -97,8 +103,9 @@ class Candidate:
     rule: str
     point: Point
     adults: int
-    reference: int | None  # previous lowest, median or target
+    reference: int | None  # baseline, median or target
     percent: float | None  # how far below the reference, in %
+    ref_kind: str = ""     # new_low only: "first_week" or "notified"
 
 
 def _ts(text: str) -> datetime:
@@ -157,13 +164,20 @@ def below_percent(price: int, reference: int) -> float:
     return round((reference - price) * 100 / reference, 1)
 
 
-def evaluate_route(route: dict, rows: list[dict], log: Callable[[str], None]) -> list[tuple[str, str, Any]]:
+def at_least_below(price: int, reference: int | float, percent: int) -> bool:
+    return price * 100 <= reference * (100 - percent)
+
+
+def evaluate_route(route: dict, rows: list[dict], log: Callable[[str], None],
+                   rules_state: dict | None = None) -> list[tuple[str, str, Any]]:
     """Each rule of the route's group query on its latest point.
 
     Returns [(key, rule, outcome)], outcome is None (cannot be judged: no point, suspect point,
     not tracked long enough, no history), False (rule does not hold) or a Candidate-like tuple
-    (point, reference, percent) when it holds.
+    (point, reference, percent[, ref_kind]) when it holds. rules_state (alert_state.json "rules")
+    gives the new_low baseline after an alert.
     """
+    rules_state = rules_state or {}
     q = group_query(route)
     qid, adults, basis = q["query_id"], int(q["adults"]), route.get("price_basis")
     data = query_points(rows, qid, adults, basis)
@@ -177,20 +191,23 @@ def evaluate_route(route: dict, rows: list[dict], log: Callable[[str], None]) ->
     def tracked(p: Point) -> bool:
         return p.ts - data["first"] >= timedelta(days=TRACK_DAYS)
 
-    # a. new low
+    # a. new low against the baseline
     key = f"{qid}:{RULE_NEW_LOW}"
-    if cur_all is None or cur_all.suspect:
-        out.append((key, RULE_NEW_LOW, None))
-    elif not tracked(cur_all):
+    if cur_all is None or cur_all.suspect or not tracked(cur_all):
         out.append((key, RULE_NEW_LOW, None))
     else:
-        hist = [p.per_person for _, p, _ in earlier if p is not None and not p.suspect]
-        if not hist:
-            out.append((key, RULE_NEW_LOW, None))
-        else:
-            low = min(hist)
-            holds = cur_all.per_person * 100 <= low * (100 - NEW_LOW_PERCENT)
-            out.append((key, RULE_NEW_LOW, (cur_all, low, below_percent(cur_all.per_person, low)) if holds else False))
+        week_end = data["first"] + timedelta(days=TRACK_DAYS)
+        usable = [p for _, p, _ in data["runs"] if p is not None and not p.suspect]
+        first_week = [p.per_person for p in usable if p.ts < week_end]
+        # no usable point in the first week: the first usable point after it (this one, at the latest)
+        base = min(first_week) if first_week else usable[0].per_person
+        kind = "first_week"
+        notified = (rules_state.get(key) or {}).get("notified_price")
+        if notified is not None and notified <= base:  # the baseline only goes down
+            base, kind = notified, "notified"
+        holds = at_least_below(cur_all.per_person, base, NEW_LOW_PERCENT)
+        out.append((key, RULE_NEW_LOW,
+                    (cur_all, base, below_percent(cur_all.per_person, base), kind) if holds else False))
 
     # b. 星宇 drop against the 7-day median
     key = f"{qid}:{RULE_JX_DROP}"
@@ -203,7 +220,7 @@ def evaluate_route(route: dict, rows: list[dict], log: Callable[[str], None]) ->
             out.append((key, RULE_JX_DROP, None))
         else:
             med = statistics.median(window)
-            holds = cur_jx.per_person * 100 <= med * (100 - JX_DROP_PERCENT)
+            holds = at_least_below(cur_jx.per_person, med, JX_DROP_PERCENT)
             ref = int(round(med))
             out.append((key, RULE_JX_DROP, (cur_jx, ref, below_percent(cur_jx.per_person, med)) if holds else False))
 
@@ -275,7 +292,8 @@ def price_line(c: Candidate) -> str:
     head = f"{p.airline} {p.flight_number}｜每人 {fmt(p.per_person)}｜{c.adults} 人總價 {fmt(p.total)}"
     diff = (c.reference or 0) - p.per_person
     if c.rule == RULE_NEW_LOW:
-        why = f"新低：比先前最低 {fmt(c.reference)} 再低 {c.percent}%（少 {fmt(diff)}）"
+        since = "上次通知價" if c.ref_kind == "notified" else "追蹤首週最低"
+        why = f"新低：比{since} {fmt(c.reference)} 低 {c.percent}%（少 {fmt(diff)}）"
     elif c.rule == RULE_JX_DROP:
         why = f"星宇降價：比過去 {JX_WINDOW_DAYS} 天中位數 {fmt(c.reference)} 低 {c.percent}%（少 {fmt(diff)}）"
     else:
@@ -374,19 +392,20 @@ def run(config: Path, data_dir: Path, fetch_result: str, now: datetime, ntfy: Nt
             log(f"{route['id']}：價格口徑未確認，不發價格通知")
             continue
         adults = int(group_query(route)["adults"])
-        for key, rule, outcome in evaluate_route(route, rows, log):
+        for key, rule, outcome in evaluate_route(route, rows, log, state["rules"]):
             notified = (state["rules"].get(key) or {}).get("notified_price")
             if outcome is None:
                 continue  # cannot be judged this time: neither alert nor re-arm
             if outcome is False:
-                if notified is not None:
+                if notified is not None and rule != RULE_NEW_LOW:  # new_low's baseline never goes back up
                     log(f"{key}：價格回到門檻以上，下次成立會再通知")
                     state["rules"].pop(key, None)  # re-armed
                 continue
-            point, ref, pct = outcome
-            if notified is not None and point.per_person >= notified:
-                continue  # already alerted at this price or lower
-            candidates.append(Candidate(key, rule, point, adults, ref, pct))
+            point, ref, pct, *kind = outcome
+            if (rule != RULE_NEW_LOW and notified is not None
+                    and not at_least_below(point.per_person, notified, REALERT_PERCENT)):
+                continue  # already alerted, and not 3% below the price sent
+            candidates.append(Candidate(key, rule, point, adults, ref, pct, kind[0] if kind else ""))
 
     sent = False
     if not candidates and broken is None and not recovered:
