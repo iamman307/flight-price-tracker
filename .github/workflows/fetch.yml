@@ -6,6 +6,7 @@ name: fetch
 # - 額度：查詢前先確認本次最多請求數不會讓當月超過 230 次，會超過就不查、工作失敗並開 Issue。
 # - 任一查詢失敗：價格資料不動，只寫 usage.json，工作失敗，開啟或更新 fetch-broken Issue。
 # - 下一次查詢成功時自動關閉 fetch-broken Issue。
+# - 查價之後、commit 之前發 ntfy 通知（降價、連續 2 次失敗、恢復），狀態存 data/alert_state.json。
 # 只 commit data/。
 on:
   schedule:
@@ -40,6 +41,18 @@ jobs:
         env:
           SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
         run: python -m tracker.update 2>&1 | tee "$RUNNER_TEMP/update.log"
+
+      # 降價與抓取中斷通知（docs/PLAN.md §5）。查價失敗也要跑（連續失敗通知）。
+      # 通知失敗不影響資料 commit，也不讓工作失敗；NTFY secrets 只給這一步。
+      - name: Notify (ntfy)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_SERVER: ${{ secrets.NTFY_SERVER }}
+          FETCH_RESULT: ${{ steps.update.outputs.result || 'failed' }}
+        run: python -m tracker.notify --fetch-result "$FETCH_RESULT"
 
       - name: Commit data/ (usage.json is committed even when the fetch failed)
         if: ${{ !cancelled() }}

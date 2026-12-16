@@ -265,6 +265,21 @@
     return out;
   };
 
+  FT.DOT_LIMIT = 60;  // over this many points the trend chart drops its ordinary dots (T012 rule 11)
+
+  /**
+   * Which dots of a line to draw. Up to `limit` points every dot is drawn. Over it only the
+   * suspect dots, the line's latest dot, and lone dots (no value on either side, so no line
+   * segment shows them) are kept.
+   * dots: [{i, suspect}]; values: the line's values (null = no value); count: points on the chart.
+   */
+  FT.visibleDots = (dots, values, count, limit = FT.DOT_LIMIT) => {
+    if (count <= limit || !dots.length) return dots;
+    const last = dots[dots.length - 1].i;
+    const has = (k) => k >= 0 && k < values.length && values[k] != null && isFinite(values[k]);
+    return dots.filter((d) => d.suspect || d.i === last || (!has(d.i - 1) && !has(d.i + 1)));
+  };
+
   /**
    * Layout of a time chart.
    * ts: ms per point; lines: [{key, values: [number|null], suspect: [bool]}];

@@ -3,6 +3,7 @@ name: pages
 # 手機網站部署到 GitHub Pages（docs/PLAN.md §6、§8 PR3）。
 # 觸發：site/ 變更推到 main、fetch 成功之後、手動執行。
 # 只部署 site/ 與 data/ 的 latest.json、insights.json、observations.csv；usage.json 不部署。
+# deploy-pages 第一次失敗時等 30 秒重試一次。data/alert_state.json 不部署。
 # 上線前 repo 要先改成公開，並在 Settings → Pages 的 Source 選 GitHub Actions（README）。
 on:
   push:
@@ -35,7 +36,7 @@ jobs:
     timeout-minutes: 10
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy.outputs.page_url || steps.deploy_retry.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -66,5 +67,15 @@ jobs:
         with:
           path: _site
 
+      # 曾發生剛上傳的 artifact 找不到而部署失敗：第一次失敗就等 30 秒再試一次，仍失敗才算失敗
       - id: deploy
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+
+      - name: Wait 30 seconds before retrying the deploy
+        if: ${{ steps.deploy.outcome == 'failure' }}
+        run: sleep 30
+
+      - id: deploy_retry
+        if: ${{ steps.deploy.outcome == 'failure' }}
         uses: actions/deploy-pages@v4
