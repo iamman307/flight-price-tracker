@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.env
+# 原始 API 回應不得 commit（AGENTS.md）
+*.raw.json
