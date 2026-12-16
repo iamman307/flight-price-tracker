@@ -304,3 +304,62 @@ def test_main_success_outputs(env, tmp_path, monkeypatch, capsys):
     assert code == 0
     assert out_file.read_text(encoding="utf-8") == "result=ok\nfetched=true\n"
     assert FAKE_KEY not in capsys.readouterr().out
+
+
+def test_bad_airport_fails_and_counts_usage(env):
+    cfg, data = env
+    go(cfg, data)
+    before = snapshot(data)
+    bad = answer({"JX 703": 54600})
+    bad["best_flights"][0]["flights"][0]["departure_airport"] = "TPE 2027-05-13 15:20"
+    out, get, logs = go(cfg, data, handler(six=lambda: FakeResponse(200, bad)))
+    assert out == {"result": "failed", "fetched": False, "exit": 1}
+    assert snapshot(data) == before
+    assert len(get.calls) == 2 and usage(data)["count"] == 2 + 2
+    assert any("departure_airport" in x for x in logs)
+
+
+def test_unexpected_exception_mid_run_counts_usage_and_hides_details(env):
+    cfg, data = env
+    go(cfg, data)
+    before = snapshot(data)
+
+    def six():
+        raise RuntimeError(f"boom https://serpapi.com/search?api_key={FAKE_KEY}")
+
+    out, get, logs = go(cfg, data, handler(six=six))
+    assert out == {"result": "failed", "fetched": False, "exit": 1}
+    assert snapshot(data) == before
+    assert len(get.calls) == 2 and usage(data)["count"] == 2 + 2
+    text = "\n".join(logs)
+    assert "RuntimeError" in text
+    assert FAKE_KEY not in text and "serpapi.com" not in text and "boom" not in text
+    assert FAKE_KEY not in (data / "usage.json").read_text(encoding="utf-8")
+
+
+def test_unexpected_exception_in_parse_counts_usage(env, monkeypatch):
+    cfg, data = env
+
+    def broken(*a, **k):
+        raise KeyError(FAKE_KEY)
+
+    monkeypatch.setattr(u, "parse", broken)
+    out, get, logs = go(cfg, data)
+    assert out["exit"] == 1 and len(get.calls) == 1 and usage(data)["count"] == 1
+    assert not (data / "observations.csv").exists()
+    assert FAKE_KEY not in "\n".join(logs) and any("KeyError" in x for x in logs)
+
+
+def test_main_unexpected_exception_logs_type_only(env, tmp_path, monkeypatch, capsys):
+    cfg, data = env
+
+    def broken(*a, **k):
+        raise RuntimeError(f"secret {FAKE_KEY}")
+
+    monkeypatch.setattr(u, "run", broken)
+    out_file = tmp_path / "out"
+    code = u.main(["--config", str(cfg), "--data", str(data)],
+                  env={"SERPAPI_KEY": FAKE_KEY, "GITHUB_OUTPUT": str(out_file)}, now=NOW)
+    printed = capsys.readouterr().out
+    assert code == 1 and "RuntimeError" in printed and FAKE_KEY not in printed
+    assert out_file.read_text(encoding="utf-8") == "result=failed\nfetched=false\n"

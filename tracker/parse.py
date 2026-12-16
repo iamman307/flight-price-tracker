@@ -63,6 +63,13 @@ def per_person(price_raw: int | None, adults: int, basis: str | None) -> int | N
     return int((Decimal(int(price_raw)) / Decimal(int(adults))).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
+def _obj(value: Any, what: str, label: str) -> dict:
+    """A nested field that must be a JSON object. Anything else is a format error, never AttributeError."""
+    if not isinstance(value, dict):
+        raise ParseError(f"{label}: {what} 不是物件")
+    return value
+
+
 def _text(value: Any, what: str, label: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ParseError(f"{label}: 航段缺少 {what}")
@@ -82,8 +89,10 @@ def _price(value: Any, label: str) -> int | None:
 
 def _insights(data: dict) -> dict | None:
     raw = data.get("price_insights")
-    if not isinstance(raw, dict):
+    if raw is None:
         return None  # missing price_insights is not a failure
+    if not isinstance(raw, dict):
+        raise ParseError("price_insights 不是物件")
     return {k: raw.get(k) for k in INSIGHT_KEYS}
 
 
@@ -92,6 +101,8 @@ def parse(data: Any, query_id: str, adults: int) -> QueryResult:
     label = query_id
     if not isinstance(data, dict):
         raise ParseError(f"{label}: 回應不是 JSON 物件")
+    if data.get("search_metadata") is not None:
+        _obj(data["search_metadata"], "search_metadata", label)
     result = QueryResult(query_id=query_id, adults=int(adults), status=STATUS_NO_NONSTOP,
                          insights=_insights(data))
     if is_no_results(data):
@@ -101,7 +112,7 @@ def parse(data: Any, query_id: str, adults: int) -> QueryResult:
         raise ParseError(f"{label}: 回應沒有 best_flights 也沒有 other_flights")
 
     unpriced = 0
-    seen: set[str] = set()
+    kept: dict[str, Flight] = {}  # flight_number -> the lowest-priced option seen
     for key in ("best_flights", "other_flights"):
         part = data.get(key)
         if part is None:
@@ -119,23 +130,27 @@ def parse(data: Any, query_id: str, adults: int) -> QueryResult:
                 continue
             seg = segs[0]
             number = _text(seg.get("flight_number"), "flight_number", label)
-            flight = Flight(
-                airline=_text(seg.get("airline"), "airline", label),
-                flight_number=number,
-                depart_at=_text((seg.get("departure_airport") or {}).get("time"), "出發時間", label),
-                arrive_at=_text((seg.get("arrival_airport") or {}).get("time"), "抵達時間", label),
-                price_raw=0,
-            )
+            dep = _obj(seg.get("departure_airport"), "departure_airport", label)
+            arr = _obj(seg.get("arrival_airport"), "arrival_airport", label)
+            airline = _text(seg.get("airline"), "airline", label)
+            depart_at = _text(dep.get("time"), "出發時間", label)
+            arrive_at = _text(arr.get("time"), "抵達時間", label)
             price = _price(opt.get("price"), label)
             if price is None:
                 unpriced += 1
                 result.notes.append(f"略過沒有價格的航班 {number}")
                 continue
-            if number in seen:
-                result.notes.append(f"略過重複出現的航班 {number}")
-                continue
-            seen.add(number)
-            result.flights.append(Flight(**dict(asdict(flight), price_raw=price)))
+            flight = Flight(airline=airline, flight_number=number, depart_at=depart_at,
+                            arrive_at=arrive_at, price_raw=price)
+            old = kept.get(number)
+            if old is None:
+                kept[number] = flight
+            elif price < old.price_raw:
+                kept[number] = flight
+                result.notes.append(f"航班 {number} 重複出現，保留較低價 {price}（捨棄 {old.price_raw}）")
+            else:
+                result.notes.append(f"航班 {number} 重複出現，保留較低價 {old.price_raw}（捨棄 {price}）")
+    result.flights = list(kept.values())
 
     if not result.flights and unpriced:
         raise ParseError(f"{label}: 有直飛航班但都沒有價格")

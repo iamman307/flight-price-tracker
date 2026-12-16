@@ -83,3 +83,35 @@ def test_parse_option_without_price_is_skipped_but_all_unpriced_fails():
 def test_parse_unexpected_format_raises(bad):
     with pytest.raises(ParseError):
         parse(bad, "q", 1)
+
+
+@pytest.mark.parametrize("prices", [(9500, 9100), (9100, 9500)])
+def test_duplicate_flight_keeps_the_lowest_price(prices):
+    first, second = prices
+    data = dict(OK, best_flights=[option(first, [seg("JX 703")])],
+                other_flights=[option(second, [seg("JX 703")]), option(8800, [seg("IT 563")])])
+    r = parse(data, "q", 1)
+    assert [(f.flight_number, f.price_raw) for f in r.flights] == [("IT 563", 8800), ("JX 703", 9100)]
+    assert any("JX 703 重複出現" in n and "9100" in n and "9500" in n for n in r.notes)
+
+
+@pytest.mark.parametrize("field_name,value", [
+    ("departure_airport", "TPE 2027-05-13 15:20"),
+    ("arrival_airport", ["DAD"]),
+    ("departure_airport", None),
+])
+def test_airport_that_is_not_an_object_raises_parse_error(field_name, value):
+    s = seg("JX 703")
+    s[field_name] = value
+    with pytest.raises(ParseError):
+        parse(dict(OK, best_flights=[option(9100, [s])]), "q", 1)
+
+
+@pytest.mark.parametrize("bad", [
+    {"search_metadata": "Success", "best_flights": []},
+    dict(OK, best_flights=[option(9100, [seg("JX 703")])], price_insights="typical"),
+    dict(OK, best_flights=[option(9100, ["JX 703"])]),
+])
+def test_other_nested_fields_raise_parse_error(bad):
+    with pytest.raises(ParseError):
+        parse(bad, "q", 1)

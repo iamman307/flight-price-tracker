@@ -263,20 +263,24 @@ def run(config: Path, data_dir: Path, now: datetime,
     results: dict[str, QueryResult] = {}
     error = ""
     try:
-        for r, q in queries:
-            qid = q["query_id"]
-            data = client.search(round_trip_params(r, q["adults"]), label=qid)
-            results[qid] = parse(data, qid, int(q["adults"]))
-            for note in results[qid].notes:
-                log(f"{qid}：{note}")
-            log(f"{qid}：{results[qid].status}，直飛 {len(results[qid].flights)} 班")
-    except (FlightsError, ParseError, QuotaExceeded) as exc:
-        error = str(exc)
-
-    usage["count"] += client.requests_made
-    usage["updated_at"] = ts
-    write_json(usage_path, usage)
-    log(f"本次請求 {client.requests_made} 次（含重試），{usage['month']} 累計 {usage['count']} 次。")
+        try:
+            for r, q in queries:
+                qid = q["query_id"]
+                data = client.search(round_trip_params(r, q["adults"]), label=qid)
+                results[qid] = parse(data, qid, int(q["adults"]))
+                for note in results[qid].notes:
+                    log(f"{qid}：{note}")
+                log(f"{qid}：{results[qid].status}，直飛 {len(results[qid].flights)} 班")
+        except (FlightsError, ParseError, QuotaExceeded) as exc:
+            error = str(exc)  # these messages are already sanitized
+        except Exception as exc:  # noqa: BLE001 - any other error: log the type only (may carry a URL or key)
+            error = f"未預期的錯誤（{type(exc).__name__}）"
+    finally:
+        # whatever happened, the requests already sent are counted before the run fails
+        usage["count"] += client.requests_made
+        usage["updated_at"] = ts
+        write_json(usage_path, usage)
+        log(f"本次請求 {client.requests_made} 次（含重試），{usage['month']} 累計 {usage['count']} 次。")
 
     if error:
         log(f"失敗，價格資料不變：{error}")
@@ -330,6 +334,9 @@ def main(argv: list[str] | None = None, env: dict | None = None, now: datetime |
                       lambda: BudgetClient.from_env(env), log)
     except (ConfigError, FlightsError, ValueError, OSError) as exc:
         log(f"失敗：{exc}")
+        outcome = {"result": "failed", "fetched": False, "exit": 1}
+    except Exception as exc:  # noqa: BLE001 - log the type only, never the content
+        log(f"失敗：未預期的錯誤（{type(exc).__name__}）")
         outcome = {"result": "failed", "fetched": False, "exit": 1}
     _write_outputs(outcome, env)
     summary = env.get("GITHUB_STEP_SUMMARY")
