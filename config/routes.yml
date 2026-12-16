@@ -1,0 +1,26 @@
+# 航線設定（docs/PLAN.md §1、§3）
+#
+# price_basis：price 是 total（總價）還是 per_person（每人價），V1、V2 實測後才填，空白＝未確認。
+# target_price：目標價，未定就空白。
+# purchased：購票後改成 true，之後的排程會停查（PR3 實作）。
+# 參數對應 SerpApi Google Flights：departure_id、arrival_id、outbound_date、return_date、
+# currency、hl、gl；nonstop: true 會送 stops=1（只看直飛），來回固定送 type=1。
+
+routes:
+  - id: dad-202705
+    departure_id: TPE
+    arrival_id: DAD
+    outbound_date: "2027-05-13"
+    return_date: "2027-05-18"
+    nonstop: true
+    currency: TWD
+    hl: zh-TW
+    gl: tw
+    price_basis:
+    target_price:
+    purchased: false
+    queries:
+      - query_id: dad-202705-1p
+        adults: 1
+      - query_id: dad-202705-6p
+        adults: 6

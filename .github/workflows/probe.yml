@@ -1,0 +1,33 @@
+name: probe
+
+# 手動查價一次，回答 docs/PLAN.md §2 的 V1–V5（手機上也能按）：
+# Actions → probe → Run workflow。結果在該次執行的 Summary 頁。
+# 每次最多 3 個請求、不重試，不寫入 data/、不 commit。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Probe SerpApi Google Flights
+        env:
+          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+        run: python -m tracker.probe
