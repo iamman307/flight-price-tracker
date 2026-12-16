@@ -21,6 +21,8 @@ TIMEOUT_SECONDS = 60
 DEFAULT_RETRIES = 1
 ENV_KEY = "SERPAPI_KEY"
 
+NO_RESULTS_MARKER = "hasn't returned any results"
+
 _URL_RE = re.compile(r"\b(?:https?|wss?)://\S+", re.IGNORECASE)
 
 
@@ -47,6 +49,19 @@ def sanitize(text: str, secrets: tuple[str, ...] = ()) -> str:
         if s:
             out = out.replace(s, "<redacted>")
     return out
+
+
+def is_no_results(data: Any) -> bool:
+    """SerpApi's "no results" answer: status Success plus an error that says so.
+
+    Only this exact case counts as "no nonstop flights"; any other error is an API error.
+    (The HTTP 200 part is checked by the caller.)
+    """
+    if not isinstance(data, dict):
+        return False
+    error = data.get("error")
+    status = (data.get("search_metadata") or {}).get("status")
+    return status == "Success" and isinstance(error, str) and NO_RESULTS_MARKER in error
 
 
 def round_trip_params(route: dict, adults: int) -> dict[str, Any]:
@@ -124,6 +139,8 @@ class SerpApiClient:
             raise APIError(self._clean(f"{msg}：{detail}" if detail else msg))
         if not isinstance(data, dict):
             raise APIError(f"{label}: 回應不是 JSON 物件")
+        if is_no_results(data):
+            return data  # a valid "no results" answer, not an error
         if data.get("error"):
             raise APIError(self._clean(f"{label}: API 回傳 error：{data['error']}"))
         status = (data.get("search_metadata") or {}).get("status")

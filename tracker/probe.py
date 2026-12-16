@@ -22,7 +22,7 @@ from typing import Any
 
 import yaml
 
-from tracker.client import FlightsError, SerpApiClient, round_trip_params
+from tracker.client import FlightsError, SerpApiClient, is_no_results, round_trip_params
 
 MAX_REQUESTS = 3
 DEFAULT_CONFIG = Path(__file__).resolve().parent.parent / "config" / "routes.yml"
@@ -117,7 +117,8 @@ def run(route: dict, client: SerpApiClient) -> tuple[list[str], int]:
             if int(q["adults"]) == 1:
                 one_adult = opts
             if not opts:
-                outbound_rows.append(f"| {_cell(qid)} | 查無直飛 | | | | |")
+                note = "查無直飛（API 回應查無結果）" if is_no_results(data) else "查無直飛"
+                outbound_rows.append(f"| {_cell(qid)} | {note} | | | | |")
             for o in opts:
                 d = describe(o)
                 outbound_rows.append(
@@ -146,13 +147,17 @@ def run(route: dict, client: SerpApiClient) -> tuple[list[str], int]:
             data = client.search(params, label="return")
             ret = _options(data, "return")
             if not ret:
-                return_lines.append("回程查無直飛。")
+                return_lines.append(
+                    "回程查無直飛（API 回應查無結果）。" if is_no_results(data) else "回程查無直飛。"
+                )
             else:
-                return_lines += ["", "| 航空 | 航班 | 出發時間 | 回程航段數 |", "|---|---|---|---|"]
+                return_lines += ["", "| 航空 | 航班 | 出發時間 | 回程航段數 | price 原始值 |",
+                                 "|---|---|---|---|---|"]
                 for o in ret:
                     r = describe(o)
                     return_lines.append(
-                        f"| {_cell(r['airline'])} | {_cell(r['flight_number'])} | {_cell(r['depart_at'])} | {r['segments']} |"
+                        f"| {_cell(r['airline'])} | {_cell(r['flight_number'])} | {_cell(r['depart_at'])} | "
+                        f"{r['segments']} | {_cell(r['price'])} |"
                     )
     except FlightsError as exc:
         error = str(exc)

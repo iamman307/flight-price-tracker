@@ -154,3 +154,27 @@ def test_sanitize():
 def test_network_is_blocked_in_tests():
     with pytest.raises(NetworkBlocked):
         requests.get("https://example.invalid/", timeout=1)
+
+
+NO_RESULTS_TEXT = "Google Flights hasn't returned any results for this query."
+
+
+def test_no_results_answer_is_returned_not_raised():
+    payload = {"search_metadata": {"status": "Success"}, "error": NO_RESULTS_TEXT}
+    cl, get = make(lambda p: FakeResponse(200, payload))
+    assert cl.search({}, label="q") == payload
+    assert c.is_no_results(payload)
+    assert cl.requests_made == 1 and len(get.calls) == 1
+
+
+@pytest.mark.parametrize("status_code,payload", [
+    (200, {"search_metadata": {"status": "Success"}, "error": "Some other problem."}),
+    (200, {"search_metadata": {"status": "Error"}, "error": NO_RESULTS_TEXT}),
+    (200, {"error": NO_RESULTS_TEXT}),  # no status at all
+    (400, {"search_metadata": {"status": "Success"}, "error": NO_RESULTS_TEXT}),
+])
+def test_only_the_exact_no_results_case_is_accepted(status_code, payload):
+    cl, _ = make(lambda p: FakeResponse(status_code, payload))
+    with pytest.raises(c.APIError):
+        cl.search({}, label="q")
+    assert cl.requests_made == 1

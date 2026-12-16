@@ -9,6 +9,9 @@ ROUTE = probe.load_route(probe.DEFAULT_CONFIG)
 TOKEN_CHEAP = "tok-cheap-made-up"
 TOKEN_DEAR = "tok-dear-made-up"
 OK = {"search_metadata": {"status": "Success"}}
+# made-up text in the shape of SerpApi's "no results" answer
+NO_RESULTS = {"search_metadata": {"status": "Success"},
+              "error": "Google Flights hasn't returned any results for this query."}
 
 
 def outbound_1p():
@@ -71,7 +74,8 @@ def test_normal_run_makes_three_requests():
     assert "| dad-202705-1p | 星宇航空 | JX 703 | 2027-05-13 15:20 | 1 | 9100 |" in text
     assert "| dad-202705-1p | 越捷航空 | VJ 943 | 2027-05-13 07:10 | 1 | 8800 |" in text
     assert "| dad-202705-6p | 星宇航空 | JX 703 | 2027-05-13 15:20 | 1 | 54600 |" in text
-    assert "| 越捷航空 | VJ 942 | 2027-05-18 11:30 | 1 |" in text
+    assert "| 航空 | 航班 | 出發時間 | 回程航段數 | price 原始值 |" in text
+    assert "| 越捷航空 | VJ 942 | 2027-05-18 11:30 | 1 | 8800 |" in text
     assert "| dad-202705-1p | typical | [8000, 12000] |" in text
     assert "| dad-202705-6p | high | [48000, 70000] |" in text
     assert "實際請求次數：3" in text
@@ -198,3 +202,47 @@ def test_bad_config(tmp_path):
     p.write_text("routes: []\n", encoding="utf-8")
     with pytest.raises(probe.ConfigError):
         probe.load_route(p)
+
+
+def test_return_price_is_listed_raw():
+    def ret():
+        return dict(OK, best_flights=[option(12345, [segment("越捷航空", "VJ 942", "2027-05-18 11:30")]),
+                                      option(None, [segment("星宇航空", "JX 704", "2027-05-18 18:00")])])
+    text, code, _ = run_with(router(ret=ret))
+    assert code == 0
+    assert "| 越捷航空 | VJ 942 | 2027-05-18 11:30 | 1 | 12345 |" in text
+    assert "| 星宇航空 | JX 704 | 2027-05-18 18:00 | 1 | （無） |" in text
+
+
+def test_1p_no_results_is_no_nonstop_and_continues():
+    text, code, get = run_with(router(one=lambda: dict(NO_RESULTS)))
+    assert code == 0
+    assert [call["params"]["adults"] for call in get.calls] == [1, 6]  # 6p still runs, no return query
+    assert "| dad-202705-1p | 查無直飛（API 回應查無結果） | | | | |" in text
+    assert "| dad-202705-6p | 星宇航空 | JX 703 | 2027-05-13 15:20 | 1 | 54600 |" in text
+    assert "沒有 departure_token" in text
+    assert "錯誤" not in text and "實際請求次數：2" in text
+
+
+def test_6p_no_results_is_no_nonstop_and_continues():
+    text, code, get = run_with(router(six=lambda: dict(NO_RESULTS)))
+    assert code == 0
+    assert len(get.calls) == 3  # return query still runs
+    assert "| dad-202705-6p | 查無直飛（API 回應查無結果） | | | | |" in text
+    assert "| 越捷航空 | VJ 942 | 2027-05-18 11:30 | 1 | 8800 |" in text
+    assert "錯誤" not in text
+
+
+def test_return_no_results_is_not_an_error():
+    text, code, get = run_with(router(ret=lambda: dict(NO_RESULTS)))
+    assert code == 0 and len(get.calls) == 3
+    assert "回程查無直飛（API 回應查無結果）。" in text
+    assert "錯誤" not in text
+
+
+@pytest.mark.parametrize("which", ["one", "six", "ret"])
+def test_success_status_with_other_error_still_fails(which):
+    bad = lambda: {"search_metadata": {"status": "Success"}, "error": "Some other problem."}
+    text, code, _ = run_with(router(**{which: bad}))
+    assert code == 1
+    assert "### 錯誤" in text and "Some other problem." in text
