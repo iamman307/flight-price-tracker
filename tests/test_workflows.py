@@ -99,3 +99,73 @@ def test_fetch_broken_issue_is_opened_and_closed():
     assert closer["if"] == "${{ success() && steps.update.outputs.fetched == 'true' }}"
     assert "labels=fetch-broken" in closer["run"]
     assert opener["env"]["GH_TOKEN"] == closer["env"]["GH_TOKEN"] == "${{ github.token }}"
+
+
+# -- pages.yml (T011) -------------------------------------------------------------
+
+PAGES_TEXT = (WF / "pages.yml").read_text(encoding="utf-8")
+
+
+def test_pages_triggers():
+    on = load("pages.yml")["on"]
+    assert set(on) == {"push", "workflow_run", "workflow_dispatch"}
+    assert on["push"]["branches"] == ["main"]
+    assert "site/**" in on["push"]["paths"]
+    assert on["workflow_run"] == {"workflows": ["fetch"], "types": ["completed"], "branches": ["main"]}
+
+
+def test_pages_runs_after_a_successful_fetch_only():
+    doc = load("pages.yml")
+    (job,) = doc["jobs"].values()
+    cond = job["if"]
+    assert "github.event_name != 'workflow_run'" in cond
+    assert "github.event.workflow_run.conclusion == 'success'" in cond
+    assert job["environment"]["name"] == "github-pages"
+
+
+def test_pages_least_privilege():
+    doc = load("pages.yml")
+    assert doc["permissions"] == {"contents": "read", "pages": "write", "id-token": "write"}
+    assert "secrets." not in PAGES_TEXT
+    assert "pull_request" not in PAGES_TEXT
+    assert "git push" not in PAGES_TEXT and "git commit" not in PAGES_TEXT
+
+
+def test_pages_deploys_site_and_three_data_files_only():
+    st = steps(load("pages.yml"))
+    (assemble,) = [s for s in st if "_site" in s.get("run", "") and "cp " in s.get("run", "")]
+    run = assemble["run"]
+    assert "cp -R site/. _site/" in run
+    assert "for f in latest.json insights.json observations.csv" in run
+    assert "cp data/usage.json" not in run and "usage.json _site" not in run
+    assert "cp -R data" not in run and "cp data/*" not in run
+    uploads = [s for s in st if s.get("uses", "").startswith("actions/upload-pages-artifact@")]
+    assert [u["with"]["path"] for u in uploads] == ["_site"]
+    assert any(s.get("uses", "").startswith("actions/deploy-pages@") for s in st)
+
+
+def test_pages_assembly_keeps_usage_json_out(tmp_path):
+    # run the assembly script on a fake checkout
+    import subprocess
+    st = steps(load("pages.yml"))
+    (assemble,) = [s for s in st if "_site" in s.get("run", "") and "cp " in s.get("run", "")]
+    (tmp_path / "site").mkdir()
+    (tmp_path / "site" / "index.html").write_text("x", encoding="utf-8")
+    (tmp_path / "data").mkdir()
+    for name in ("latest.json", "insights.json", "observations.csv", "usage.json", "notes.txt"):
+        (tmp_path / "data" / name).write_text("x", encoding="utf-8")
+    proc = subprocess.run(["bash", "-e", "-c", assemble["run"]], cwd=tmp_path, capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    deployed = sorted(p.name for p in (tmp_path / "_site" / "data").iterdir())
+    assert deployed == ["insights.json", "latest.json", "observations.csv"]
+    assert (tmp_path / "_site" / "index.html").exists()
+
+
+def test_pages_stamps_the_service_worker_version():
+    assert "s/__FPT_VERSION__/" in PAGES_TEXT and "< VERSION" in PAGES_TEXT
+
+
+def test_fetch_is_not_changed_by_pages():
+    # pages follows fetch through workflow_run; fetch.yml itself has no deploy step
+    text = (WF / "fetch.yml").read_text(encoding="utf-8")
+    assert "pages" not in text.lower()

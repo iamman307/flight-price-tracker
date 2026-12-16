@@ -2,6 +2,33 @@
 
 格式參考 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/)，版本採 [SemVer](https://semver.org/lang/zh-TW/)。
 
+## [0.3.0] - 2026-12-16
+### Added
+- `site/`：手機網站（PWA），純 HTML/CSS/JS、不用 build、手機優先、繁體中文（PLAN §6）。
+  - 首頁：最低每人價（航空、航班、時間）、星宇每人價、6 人總價、6 人查詢比 1 人查詢每人貴多少、
+    最後更新時間（台灣時間）。
+  - 走勢圖：「全部最低」與「星宇」兩條線，可切換 1 人／6 人，縱軸一律是每人來回價，資料來自
+    `observations.csv`。圖是自己畫的 SVG，不用圖表套件與 CDN。
+  - Google 歷史價格圖：只在該查詢有 `price_history` 時顯示，與走勢圖分開，註明來源與「不是星宇」，標出最低、最高與日期。
+  - 航班列表（航空、航班、去程起降時間〔當地時間〕、每人價、總價，依價格排序）與固定提醒。
+  - 特殊情況：查無直飛（文字＋圖上斷線，不畫成 0、不沿用舊價）、這次沒有星宇、`suspect` 點紅圈標記、
+    超過 36 小時沒更新的警告、只有一筆資料、`price_basis` 不是 `total`／`per_person` 時顯示「價格口徑未確認」。
+  - 外部文字一律用 `textContent` 寫入；`robots noindex`；不含姓名或其他個資。
+- PWA：`manifest.webmanifest`、service worker（`sw.js`、`sw-lib.js`，參考 pc-price-tracker）：
+  資料先從網路抓，失敗或 4 秒沒回應才用快取，並標示「離線資料」；頁面檔案先用快取、背景更新。
+  快取名稱 `fpt-v{VERSION}` 由 pages.yml 部署時寫入。
+- `scripts/make_icons.py`：重新設計的圖示（飛機＋下降的價格線），產生 192、512、512 maskable 與 180 的 apple-touch-icon。
+- `.github/workflows/pages.yml`：`site/` 變更推到 main、`fetch` 成功後、手動執行時部署到 GitHub Pages；
+  只部署 `site/` 與 `latest.json`、`insights.json`、`observations.csv`（不含 `usage.json`）；
+  permissions 只有 `contents: read`、`pages: write`、`id-token: write`。`fetch.yml` 不變。
+- 測試（自編假資料 `tests/fixtures/site/`）：換算與圖表資料整理、第 4 點的所有特殊情況、service worker、
+  PWA 檔案、網站靜態檢查（無 innerHTML、noindex、無個資、CDN 規則）、pages workflow 設定與組裝腳本。
+  `tests/js/` 由 pytest 以 Node 執行。
+
+### Changed
+- `requirements-dev.txt`：加 `pillow`（只給圖示腳本用）。
+- `docs/PLAN.md` §6、§8，`README.md`：網站說明、上線順序、Android 與 iPhone 加到主畫面的方法。
+
 ## [0.2.0] - 2026-12-16
 ### Added
 - `tracker/parse.py`：把 SerpApi 來回查詢的回應解析成直飛去程航班（best_flights + other_flights，依價格排序）。
