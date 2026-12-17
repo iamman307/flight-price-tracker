@@ -1,10 +1,10 @@
 {
   "source": "Google Flights 的 price_insights（經 SerpApi），不是本 repo 自己累積的紀錄",
-  "updated_at": "2026-12-16T22:03:43+08:00",
+  "updated_at": "2026-12-17T09:44:34+08:00",
   "queries": {
     "dad-202705-1p": {
       "available": true,
-      "lowest_price": 9767,
+      "lowest_price": 10167,
       "price_level": "typical",
       "typical_price_range": [
         9000,
@@ -254,12 +254,16 @@
         [
           1797350400,
           9767
+        ],
+        [
+          1797436800,
+          10167
         ]
       ]
     },
     "dad-202705-6p": {
       "available": true,
-      "lowest_price": 58602,
+      "lowest_price": 61002,
       "price_level": "typical",
       "typical_price_range": [
         54000,
