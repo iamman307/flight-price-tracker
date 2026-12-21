@@ -1,6 +1,7 @@
 name: ntfy-test
 
-# 手動送一則 ntfy 測試通知（手機上也能按）：Actions → ntfy-test → Run workflow。
+# 手動送 ntfy 測試通知（手機上也能按）：Actions → ntfy-test → Run workflow。
+# 共兩則：一則馬上到，一則約 1 分鐘後到（確認夜間通知用的延後送達可用）。
 # 沒設定 NTFY_TOPIC secret 或送出失敗時，工作會失敗並在 log 說明原因（不會印出主題或伺服器網址）。
 on:
   workflow_dispatch:
@@ -26,7 +27,7 @@ jobs:
 
       - run: pip install -r requirements.txt
 
-      - name: Send one ntfy test notification
+      - name: Send the ntfy test notifications
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           NTFY_SERVER: ${{ secrets.NTFY_SERVER }}
