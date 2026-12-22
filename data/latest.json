@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-22T15:03:07+08:00",
+  "updated_at": "2026-12-23T03:39:03+08:00",
   "routes": [
     {
       "id": "dad-202705",
@@ -30,8 +30,8 @@
               "flight_number": "CI 787",
               "depart_at": "2027-05-13 07:15",
               "arrive_at": "2027-05-13 09:05",
-              "price_raw": 14350,
-              "price_per_person": 14350,
+              "price_raw": 14353,
+              "price_per_person": 14353,
               "suspect": false
             },
             {
@@ -39,8 +39,8 @@
               "flight_number": "BR 383",
               "depart_at": "2027-05-13 09:45",
               "arrive_at": "2027-05-13 11:35",
-              "price_raw": 15096,
-              "price_per_person": 15096,
+              "price_raw": 15088,
+              "price_per_person": 15088,
               "suspect": false
             },
             {
@@ -48,8 +48,8 @@
               "flight_number": "JX 703",
               "depart_at": "2027-05-13 15:45",
               "arrive_at": "2027-05-13 17:35",
-              "price_raw": 15413,
-              "price_per_person": 15413,
+              "price_raw": 15416,
+              "price_per_person": 15416,
               "suspect": false
             }
           ],
@@ -67,8 +67,8 @@
             "flight_number": "JX 703",
             "depart_at": "2027-05-13 15:45",
             "arrive_at": "2027-05-13 17:35",
-            "price_raw": 15413,
-            "price_per_person": 15413,
+            "price_raw": 15416,
+            "price_per_person": 15416,
             "suspect": false
           }
         },
@@ -91,17 +91,8 @@
               "flight_number": "BR 383",
               "depart_at": "2027-05-13 09:45",
               "arrive_at": "2027-05-13 11:35",
-              "price_raw": 90576,
-              "price_per_person": 15096,
-              "suspect": false
-            },
-            {
-              "airline": "星宇航空",
-              "flight_number": "JX 703",
-              "depart_at": "2027-05-13 15:45",
-              "arrive_at": "2027-05-13 17:35",
-              "price_raw": 105264,
-              "price_per_person": 17544,
+              "price_raw": 90528,
+              "price_per_person": 15088,
               "suspect": false
             },
             {
@@ -109,8 +100,17 @@
               "flight_number": "CI 787",
               "depart_at": "2027-05-13 07:15",
               "arrive_at": "2027-05-13 09:05",
-              "price_raw": 106062,
-              "price_per_person": 17677,
+              "price_raw": 103374,
+              "price_per_person": 17229,
+              "suspect": false
+            },
+            {
+              "airline": "星宇航空",
+              "flight_number": "JX 703",
+              "depart_at": "2027-05-13 15:45",
+              "arrive_at": "2027-05-13 17:35",
+              "price_raw": 105216,
+              "price_per_person": 17536,
               "suspect": false
             }
           ],
@@ -128,8 +128,8 @@
             "flight_number": "JX 703",
             "depart_at": "2027-05-13 15:45",
             "arrive_at": "2027-05-13 17:35",
-            "price_raw": 105264,
-            "price_per_person": 17544,
+            "price_raw": 105216,
+            "price_per_person": 17536,
             "suspect": false
           }
         }
