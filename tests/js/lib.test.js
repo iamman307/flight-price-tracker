@@ -31,9 +31,52 @@ test("fmtTW shows Taiwan time whatever the machine's zone", () => {
   assert.equal(FT.fmtMD(Date.parse("2026-12-16T20:00:00Z")), "12/17");  // next day in Taipei
 });
 
-test("fmtLocal keeps the airport's local time as written", () => {
-  assert.equal(FT.fmtLocal("2027-05-13 16:25"), "05/13 16:25");
-  assert.equal(FT.fmtLocal(""), "—");
+test("fmtNum, fmtShort", () => {
+  assert.equal(FT.fmtNum(105264), "105,264");
+  assert.equal(FT.fmtNum(null), "—");
+  assert.equal(FT.fmtPrice(-300), "-NT$300");
+  assert.equal(FT.fmtShort(Date.parse("2026-12-21T21:18:27Z")), "12/22 05:18");  // next day in Taipei
+  assert.equal(FT.fmtShort(NaN), "—");
+});
+
+test("fmtDay gives the weekday of the calendar date, whatever the machine's zone", () => {
+  assert.equal(FT.fmtDay("2027-05-13"), "5/13（四）");
+  assert.equal(FT.fmtDay("2027-05-18"), "5/18（二）");
+  assert.equal(FT.fmtDay("2028-02-29"), "2/29（二）");
+  assert.equal(FT.fmtDay(""), "—");
+});
+
+test("daysUntil counts Taiwan dates", () => {
+  assert.equal(FT.daysUntil("2027-05-13", Date.parse("2026-12-22T07:25:00+08:00")), 142);
+  assert.equal(FT.daysUntil("2027-05-13", Date.parse("2027-05-12T23:59:00+08:00")), 1);
+  assert.equal(FT.daysUntil("2027-05-13", Date.parse("2027-05-12T16:10:00Z")), 0);  // already the 13th in Taipei
+  assert.equal(FT.daysUntil("2027-05-13", Date.parse("2027-05-14T00:00:00+08:00")), -1);
+  assert.equal(FT.daysUntil("soon", 0), null);
+});
+
+test("fmtAgo", () => {
+  const t = Date.parse("2026-12-22T05:18:27+08:00");
+  const ago = (min) => FT.fmtAgo(t, t + min * 60000);
+  assert.equal(ago(0), "剛剛");
+  assert.equal(ago(-5), "剛剛");      // a phone clock that runs behind
+  assert.equal(ago(35), "35 分鐘前");
+  assert.equal(ago(127), "2 小時前");
+  assert.equal(ago(47 * 60 + 59), "47 小時前");
+  assert.equal(ago(48 * 60), "2 天前");
+  assert.equal(FT.fmtAgo(NaN, t), null);
+});
+
+test("fmtFlightTime: same day without the date, another day marked", () => {
+  assert.equal(FT.fmtFlightTime("2027-05-13 16:25", "2027-05-13 18:10"), "16:25–18:10");
+  assert.equal(FT.fmtFlightTime("2027-05-13 23:50", "2027-05-14 02:10"), "23:50–02:10（+1 天）");
+  assert.equal(FT.fmtFlightTime("2027-05-13 23:50", "2027-05-12 22:10"), "23:50–22:10（-1 天）");
+  assert.equal(FT.fmtFlightTime("", ""), "—");
+});
+
+test("city names, code when unknown", () => {
+  assert.equal(FT.city("TPE"), "台北");
+  assert.equal(FT.city("DAD"), "峴港");
+  assert.equal(FT.city("KIX"), "KIX");
 });
 
 test("fmtPct", () => {
@@ -73,7 +116,7 @@ test("unknown price basis never gives a guessed per-person or total price", () =
 
 // -- summary (front page, rule 3a) -------------------------------------------------
 
-test("summary: cheapest, 星宇, 6-person total and the per-person difference", () => {
+test("summary: cheapest, 星宇 and the 6-person total", () => {
   const s = FT.summary(route(load("normal")));
   assert.equal(s.basisOk, true);
   assert.equal(s.one.cheapest.flight_number, "AA 101");
@@ -83,15 +126,71 @@ test("summary: cheapest, 星宇, 6-person total and the per-person difference", 
   assert.equal(s.group.adults, 6);
   assert.equal(s.group.cheapestTotal, 57300);
   assert.equal(s.group.cheapestPP, 9550);
-  assert.equal(s.diff.amount, 50);
-  assert.ok(Math.abs(s.diff.pct - 50 / 9500) < 1e-12);
-  assert.equal(FT.diffText(s.diff), "每人貴 NT$50（+0.5%）");
 });
 
-test("diffText when the group is cheaper or the same", () => {
-  assert.equal(FT.diffText({ amount: -300, pct: -0.03 }), "每人便宜 NT$300（-3.0%）");
-  assert.equal(FT.diffText({ amount: 0, pct: 0 }), "每人一樣");
-  assert.equal(FT.diffText(null), null);
+// -- 1 person against the group, flight by flight ------------------------------------
+
+test("splitPrice: the 1-person price of the same flight when it is clearly lower", () => {
+  // the real prices of 2026-12-22: the cheapest flight costs the same, 星宇 and 華航 do not
+  const f = (n, pp, a, suspect = false) => ({ flight_number: n, price_raw: pp * a, price_per_person: pp, suspect });
+  const mk = (a, list) => FT.queryView({ query_id: "q" + a, adults: a, status: "ok", flights: list }, "total");
+  const one = mk(1, [f("IT 551", 10167, 1), f("CI 787", 14340, 1), f("BR 383", 15096, 1), f("JX 703", 15403, 1)]);
+  const group = mk(6, [f("IT 551", 10167, 6), f("BR 383", 15096, 6), f("JX 703", 17544, 6), f("CI 787", 17677, 6)]);
+  assert.deepEqual(group.flights.map((x) => FT.splitPrice(x, group, one, "total")), [null, null, 15403, 14340]);
+  // under 1% is rounding, not a hint; dearer alone is no hint either
+  const near = (pp) => FT.splitPrice(f("JX 703", 15000, 6), mk(6, []), mk(1, [f("JX 703", pp, 1)]), "total");
+  assert.equal(near(14851), null);
+  assert.equal(near(14850), 14850);
+  assert.equal(near(15500), null);
+  // nothing to compare, unconfirmed prices, unknown basis
+  assert.equal(FT.splitPrice(f("ZZ 1", 15000, 6), group, one, "total"), null);
+  assert.equal(FT.splitPrice(f("JX 703", 17544, 6, true), group, one, "total"), null);
+  assert.equal(FT.splitPrice(f("JX 703", 17544, 6), group, mk(1, [f("JX 703", 9000, 1, true)]), "total"), null);
+  assert.equal(FT.splitPrice(f("JX 703", 17544, 6), group, one, null), null);
+  assert.equal(FT.splitPrice(f("JX 703", 17544, 6), group, null, "total"), null);
+});
+
+// -- how much the price moved --------------------------------------------------------
+
+const obs = (day, prices, extra = {}) => Object.entries(prices).map(([n, p]) => ({
+  ts: new Date(Date.parse("2026-12-01T06:00:00Z") + day * 86400e3).toISOString(), query_id: Q6, flight_number: n,
+  price_per_person: String(p), status: "ok", suspect: "false", ...extra }));
+
+test("reference: the first fetch until there are seven days, then the one seven days back", () => {
+  const day = (t) => (t - Date.parse("2026-12-01T06:00:00Z")) / 86400e3;
+  const rows = [...obs(0, { "IT 1": 9767, "JX 1": 16050 }), ...obs(1, { "IT 1": 10167, "JX 1": 17000 }), ...obs(5, { "IT 1": 10000 })];
+  let ref = FT.reference(rows, Q6);
+  assert.equal(day(ref.t), 0);
+  assert.equal(ref.all, 9767);
+  assert.deepEqual(ref.flights, { "IT 1": 9767, "JX 1": 16050 });
+  rows.push(...obs(8.5, { "IT 1": 9000 }));  // seven days back is day 1.5: day 1 is the last one before it
+  ref = FT.reference(rows, Q6);
+  assert.equal(day(ref.t), 1);
+  assert.equal(ref.all, 10167);
+});
+
+test("reference passes over suspect fetches and fetches without a price", () => {
+  const none = { ts: new Date(Date.parse("2026-12-01T06:00:00Z") - 86400e3).toISOString(), query_id: Q6, flight_number: "",
+                 price_per_person: "", status: "no_nonstop", suspect: "false" };
+  const rows = [none, ...obs(0, { "IT 1": 5000 }, { suspect: "true" }), ...obs(0, { "BR 1": 15000 }), ...obs(1, { "IT 1": 10000 }), ...obs(2, { "IT 1": 9900 })];
+  // day 0 would claim a lowest price of 15000, because its cheapest flight is not confirmed
+  assert.equal(FT.reference(rows, Q6).all, 10000);
+});
+
+test("reference is null without anything earlier", () => {
+  assert.equal(FT.reference(obs(0, { "IT 1": 9767 }), Q6), null);
+  assert.equal(FT.reference([], Q6), null);
+  assert.equal(FT.reference(null, Q6), null);
+  assert.equal(FT.reference(obs(0, { "IT 1": 1 }).concat(obs(1, { "IT 1": 2 })), "other"), null);
+});
+
+test("changeText says it in words as well as in colour", () => {
+  assert.deepEqual(FT.changeText(10167, 9767), { text: "貴 400（+4.1%）", dir: "up" });
+  assert.deepEqual(FT.changeText(15403, 16050), { text: "便宜 647（-4.0%）", dir: "down" });
+  assert.deepEqual(FT.changeText(10167, 10167), { text: "持平", dir: "flat" });
+  assert.deepEqual(FT.changeText(15096, 15095), { text: "持平", dir: "flat" });  // NT$1 would read +0.0%
+  assert.equal(FT.changeText(null, 9767), null);
+  assert.equal(FT.changeText(9767, undefined), null);
 });
 
 test("flights are listed cheapest first", () => {
@@ -101,15 +200,13 @@ test("flights are listed cheapest first", () => {
 
 // -- rule 4: special cases ---------------------------------------------------------
 
-test("no nonstop: 查無直飛, no prices, no difference", () => {
+test("no nonstop: 查無直飛, no prices", () => {
   const s = FT.summary(route(load("no_nonstop")));
   assert.equal(s.one.noNonstop, true);
   assert.equal(s.one.cheapest, null);
   assert.equal(s.one.cheapestPP, null);
   assert.equal(s.one.jx, null);
   assert.equal(s.group.cheapestTotal, null);
-  assert.equal(s.diff, null);
-  assert.equal(s.diffReason, FT.NO_NONSTOP);
   assert.equal(FT.NO_NONSTOP, "查無直飛");
 });
 
@@ -141,8 +238,6 @@ test("no 星宇 this time: 這次沒有星宇, and a gap in the 星宇 line", ()
   assert.equal(s.one.jxPP, null);
   assert.equal(s.group.jx, null);
   assert.equal(FT.NO_JX, "這次沒有星宇");
-  // the cheaper group fare gives a negative difference
-  assert.equal(s.diff.amount, 9500 - 9800);
   const series = FT.chartSeries(load("normal").rows, Q1);
   assert.equal(series[3].jx, null);
   assert.equal(series[3].all, 9600);
@@ -198,7 +293,7 @@ test("price basis not total or per_person: 價格口徑未確認, nothing per pe
   const all = load("basis_unknown");
   const s = FT.summary(route(all));
   assert.equal(s.basisOk, false);
-  assert.equal(s.diffReason, "價格口徑未確認");
+  assert.equal(FT.BASIS_UNCONFIRMED, "價格口徑未確認");
   assert.equal(s.one.cheapestPP, null);
   assert.equal(s.group.cheapestTotal, null);
   assert.equal(s.one.cheapest.price_raw, 9767);  // the raw price is still known
@@ -247,7 +342,14 @@ test("pickQueries picks the 1-person and the group query", () => {
   assert.equal(p.group.query_id, Q6);
   const s = FT.summary({ price_basis: "total", queries: [route(load("normal")).queries[0]] });
   assert.equal(s.group, null);
-  assert.equal(s.diffReason, "缺少查詢");
+});
+
+test("stoppedText: why a route is no longer queried", () => {
+  assert.equal(FT.stoppedText({}), null);
+  assert.equal(FT.stoppedText(null), null);
+  assert.match(FT.stoppedText({ stopped: "purchased" }), /^已購票，停止追蹤/);
+  assert.match(FT.stoppedText({ stopped: "departed" }), /^已到出發日，停止追蹤/);
+  assert.match(FT.stoppedText({ stopped: "something new" }), /^已停止追蹤/);
 });
 
 // -- Google price history (rule 3c) ------------------------------------------------
@@ -274,7 +376,61 @@ test("googleHistory is null when the query has no history", () => {
   assert.equal(FT.googleHistory({ queries: { q: { price_history: [[1, 0], ["x", 5]] } } }, "q"), null);
 });
 
+test("pickHistory: Google gives none for 6 people, so the 1-person history is shown", () => {
+  const all = load("normal");
+  const s = FT.summary(route(all));
+  const h = FT.pickHistory(all.insights, [s.group, s.one, s.group], "total");
+  assert.equal(h.view.adults, 1);
+  assert.equal(h.min.price, 9500);
+  assert.equal(h.max.price, 15600);
+  assert.ok(h.points.includes(h.min) && h.points.includes(h.max));
+  assert.equal(FT.pickHistory(load("single").insights, [s.group, s.one], "total"), null);
+  assert.equal(FT.pickHistory(null, [s.group, s.one], "total"), null);
+});
+
+test("pickHistory: a group history would be shown per person, and not at all without a known basis", () => {
+  const ins = { queries: { g: { price_history: [[1, 60000], [2, 54000]] } } };
+  const view = { queryId: "g", adults: 6 };
+  assert.deepEqual(FT.pickHistory(ins, [view], "total").points.map((p) => p.price), [10000, 9000]);
+  assert.deepEqual(FT.pickHistory(ins, [view], "per_person").points.map((p) => p.price), [60000, 54000]);
+  assert.equal(FT.pickHistory(ins, [view], null), null);
+});
+
+test("typicalRange is per person", () => {
+  const ins = { queries: { one: { typical_price_range: [9000, 16000] }, six: { typical_price_range: [54000, 95000] },
+                           bad: { typical_price_range: [5, 5] }, none: { available: false } } };
+  assert.deepEqual(FT.typicalRange(ins, { queryId: "one", adults: 1 }, "total"), { lo: 9000, hi: 16000 });
+  const six = FT.typicalRange(ins, { queryId: "six", adults: 6 }, "total");
+  assert.equal(six.lo, 9000);
+  assert.equal(Math.round(six.hi), 15833);
+  assert.equal(FT.typicalRange(ins, { queryId: "six", adults: 6 }, "per_person").lo, 54000);
+  for (const id of ["bad", "none", "missing"]) assert.equal(FT.typicalRange(ins, { queryId: id, adults: 1 }, "total"), null);
+  assert.equal(FT.typicalRange(ins, { queryId: "one", adults: 1 }, null), null);
+  assert.equal(FT.typicalRange(null, { queryId: "one", adults: 1 }, "total"), null);
+});
+
+test("rangePosition stays on the bar", () => {
+  const r = { lo: 9000, hi: 16000 };
+  assert.deepEqual(FT.rangePosition(12500, r), { pct: 50, where: "within" });
+  assert.deepEqual(FT.rangePosition(9000, r), { pct: 0, where: "within" });
+  assert.deepEqual(FT.rangePosition(8200, r), { pct: 0, where: "below" });
+  assert.deepEqual(FT.rangePosition(20000, r), { pct: 100, where: "above" });
+});
+
 // -- helpers -------------------------------------------------------------------
+
+test("nearestIndex", () => {
+  assert.equal(FT.nearestIndex([10, 20, 40], 29), 1);
+  assert.equal(FT.nearestIndex([10, 20, 40], 31), 2);
+  assert.equal(FT.nearestIndex([10, 20, 40], -50), 0);
+  assert.equal(FT.nearestIndex([], 5), -1);
+});
+
+test("chartLayout gives the x of every fetch, also of those without a price", () => {
+  const L = FT.chartLayout({ ts: [0, 1, 2], lines: [{ key: "all", values: [100, null, 120] }], width: 360, height: 200 });
+  assert.equal(L.xs.length, 3);
+  assert.ok(L.xs[0] < L.xs[1] && L.xs[1] < L.xs[2]);
+});
 
 test("niceTicks covers the range with round numbers", () => {
   const t = FT.niceTicks(9100, 16300, 4);

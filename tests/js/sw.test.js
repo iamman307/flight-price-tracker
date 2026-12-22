@@ -61,89 +61,121 @@ test("cache name carries the version; old versions are cleared", () => {
 });
 
 // -- network-first ------------------------------------------------------------------
+// Answers and the timeout are triggered by hand: how busy the machine is must not decide a result.
 
 const resp = (body, status = 200) => new Response(body, { status });
-const later = (ms, v, fail) => new Promise((res, rej) => setTimeout(() => (fail ? rej(v) : res(v)), ms));
+
+function deferred() {
+  const d = {};
+  d.promise = new Promise((res, rej) => { d.resolve = res; d.reject = rej; });
+  return d;
+}
+
+function handTimer() {
+  const t = { ms: null, cleared: false, fire: null };
+  t.setTimer = (fn, ms) => { t.fire = fn; t.ms = ms; return 1; };
+  t.clearTimer = () => { t.cleared = true; };
+  return t;
+}
+
+/** networkFirst with a network answer and a timeout under the test's control */
+function start(cached) {
+  const net = deferred(), timer = handTimer();
+  const result = SW.networkFirst({ network: () => net.promise, cached, setTimer: timer.setTimer, clearTimer: timer.clearTimer });
+  return { net, timer, result };
+}
+const old = async () => resp("old");
+const nothing = async () => undefined;
 
 test("network-first: fresh network answer wins", async () => {
-  const r = await SW.networkFirst({ network: () => later(5, resp("net")), cached: async () => resp("old"),
-                                    timeoutMs: 100 });
+  const t = start(old);
+  t.net.resolve(resp("net"));
+  const r = await t.result;
   assert.equal(r.source, "network");
   assert.equal(await r.response.text(), "net");
+  assert.equal(t.timer.cleared, true);
 });
 
 test("network-first: offline falls back to the cache at once", async () => {
-  const t0 = Date.now();
-  const r = await SW.networkFirst({ network: () => later(5, new TypeError("offline"), true),
-                                    cached: async () => resp("old"), timeoutMs: 1000 });
+  const t = start(old);
+  t.net.reject(new TypeError("offline"));
+  const r = await t.result;  // the timeout never fires here
   assert.equal(r.source, "offline");
   assert.equal(await r.response.text(), "old");
-  assert.ok(Date.now() - t0 < 500, "did not wait for the timeout");
 });
 
 test("network-first: slow network -> cache after the timeout", async () => {
-  const r = await SW.networkFirst({ network: () => later(300, resp("net")), cached: async () => resp("old"),
-                                    timeoutMs: 20 });
+  const t = start(old);
+  t.timer.fire();
+  const r = await t.result;  // the network never answers here
   assert.equal(r.source, "timeout");
   assert.equal(await r.response.text(), "old");
 });
 
 test("network-first: slow network and empty cache -> keep waiting", async () => {
-  const r = await SW.networkFirst({ network: () => later(60, resp("net")), cached: async () => undefined,
-                                    timeoutMs: 10 });
+  const t = start(nothing);
+  t.timer.fire();
+  await new Promise((r) => setImmediate(r));
+  t.net.resolve(resp("net"));
+  const r = await t.result;
   assert.equal(r.source, "network");
   assert.equal(await r.response.text(), "net");
 });
 
 test("network-first: HTTP error uses the cache, or passes the error through", async () => {
-  let r = await SW.networkFirst({ network: async () => resp("x", 503), cached: async () => resp("old"),
-                                  timeoutMs: 100 });
-  assert.equal(r.source, "error");
-  r = await SW.networkFirst({ network: async () => resp("x", 404), cached: async () => undefined, timeoutMs: 100 });
+  let t = start(old);
+  t.net.resolve(resp("x", 503));
+  assert.equal((await t.result).source, "error");
+  t = start(nothing);
+  t.net.resolve(resp("x", 404));
+  const r = await t.result;
   assert.equal(r.source, "network");
   assert.equal(r.response.status, 404);
 });
 
 test("network-first: offline with nothing cached rejects", async () => {
-  await assert.rejects(SW.networkFirst({ network: async () => { throw new TypeError("offline"); },
-                                        cached: async () => undefined, timeoutMs: 10 }), TypeError);
+  let t = start(nothing);
+  t.net.reject(new TypeError("offline"));
+  await assert.rejects(t.result, TypeError);
   // also after the timeout already fired
-  await assert.rejects(SW.networkFirst({ network: () => later(40, new TypeError("late"), true),
-                                        cached: async () => undefined, timeoutMs: 5 }), /late/);
+  t = start(nothing);
+  t.timer.fire();
+  await new Promise((r) => setImmediate(r));
+  t.net.reject(new TypeError("late"));
+  await assert.rejects(t.result, /late/);
 });
 
 test("network-first: default timeout is 4 seconds", async () => {
-  let waited = null;
-  await SW.networkFirst({ network: async () => resp("net"), cached: async () => undefined,
-                          setTimer: (fn, ms) => { waited = ms; return 1; }, clearTimer: () => {} });
-  assert.equal(waited, 4000);
+  const t = start(nothing);
+  t.net.resolve(resp("net"));
+  await t.result;
+  assert.equal(t.timer.ms, 4000);
   assert.equal(SW.DATA_TIMEOUT_MS, 4000);
 });
 
 test("network-first: a broken cache lookup counts as empty", async () => {
-  const r = await SW.networkFirst({ network: () => later(30, resp("net")),
-                                    cached: async () => { throw new Error("quota"); }, timeoutMs: 5 });
-  assert.equal(r.source, "network");
+  const t = start(async () => { throw new Error("quota"); });
+  t.timer.fire();
+  await new Promise((r) => setImmediate(r));
+  t.net.resolve(resp("net"));
+  assert.equal((await t.result).source, "network");
 });
 
 // -- stale-while-revalidate ----------------------------------------------------------
 
 test("stale-while-revalidate: cached copy now, network refreshes in background", async () => {
-  let fetched = false;
-  const r = await SW.staleWhileRevalidate({ network: () => later(20, resp("new")).then((x) => { fetched = true; return x; }),
-                                            cached: async () => resp("old") });
+  const net = deferred();
+  const r = await SW.staleWhileRevalidate({ network: () => net.promise, cached: old });  // answered before the network
   assert.equal(r.source, "cache");
   assert.equal(await r.response.text(), "old");
-  assert.equal(fetched, false);
-  await r.revalidate;
-  assert.equal(fetched, true);
+  net.resolve(resp("new"));
+  assert.equal(await (await r.revalidate).text(), "new");
 });
 
 test("stale-while-revalidate: nothing cached -> network; offline revalidation is harmless", async () => {
-  let r = await SW.staleWhileRevalidate({ network: async () => resp("new"), cached: async () => undefined });
+  let r = await SW.staleWhileRevalidate({ network: async () => resp("new"), cached: nothing });
   assert.equal(r.source, "network");
-  r = await SW.staleWhileRevalidate({ network: () => later(5, new TypeError("offline"), true),
-                                      cached: async () => resp("old") });
+  r = await SW.staleWhileRevalidate({ network: async () => { throw new TypeError("offline"); }, cached: old });
   assert.equal(r.source, "cache");
   await assert.rejects(r.revalidate);
 });

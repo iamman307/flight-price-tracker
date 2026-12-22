@@ -100,10 +100,59 @@ def test_fixed_texts_on_the_page():
 
 
 def test_order_of_the_front_page():
-    # rule 3: summary, trend chart, Google chart, flight list, fixed notice
-    order = [INDEX.index(s) for s in ('id="summary"', 'id="chart"', 'id="google-panel"',
-                                      'id="flights"', 'class="fixed-notice"')]
+    # PLAN §6: party size, lowest price, trend chart, flight list, Google chart, fixed notice
+    order = [INDEX.index(s) for s in ('id="pick-group"', 'id="pick-one"', 'id="summary"', 'id="chart"', 'id="flights"',
+                                      'id="google-panel"', 'class="fixed-notice')]
     assert order == sorted(order)
+
+
+def test_the_group_is_chosen_before_anything_is_read():
+    # six people travel: the 1-person price must never be the first thing on the page
+    assert re.search(r'id="pick-group"[^>]*aria-pressed="true"', INDEX)
+    assert re.search(r'id="pick-one"[^>]*aria-pressed="false"', INDEX)
+    app = (SITE / "app.js").read_text(encoding="utf-8")
+    assert 'which: "group"' in app
+    assert '"fpt.which"' not in app  # the 0.4.0 choice, whose default was 1 person, is not carried over
+
+
+def test_nothing_empty_is_shown_before_the_data():
+    # .waiting hides every part marked "data"; only the loading text (or an error) is left
+    assert re.search(r'<body class="waiting">', INDEX) and "讀取價格中" in INDEX
+    css = (SITE / "style.css").read_text(encoding="utf-8")
+    assert re.search(r"\.waiting \.data\s*\{\s*display:\s*none", css)
+    for part in ("toggle", "card", "fixed-notice"):
+        for cls in re.findall(rf'class="({part}[^"]*)"', INDEX):
+            assert "data" in cls.split(), cls
+
+
+# -- colours ------------------------------------------------------------------------
+
+def _themes():
+    css = (SITE / "style.css").read_text(encoding="utf-8")
+    blocks = re.findall(r":root\s*\{(.*?)\}", css, re.S)
+    assert len(blocks) == 2  # light, dark
+    light, dark = (dict(re.findall(r"--([\w-]+):\s*(#[0-9a-fA-F]{6})", b)) for b in blocks)
+    return {"light": light, "dark": {**light, **dark}}
+
+
+def _contrast(a: str, b: str) -> float:
+    def lum(c):
+        parts = [int(c[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        r, g, b_ = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in parts]
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b_
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+@pytest.mark.parametrize("text, on", [
+    ("on-accent", "accent"),  # the chosen button; 0.4.0 had 2.35 in the dark theme
+    ("fg", "card"), ("fg", "bg"), ("muted", "card"), ("muted", "bg"),
+    ("high", "card"), ("low", "card"), ("suspect", "card"), ("warn", "card"),
+])
+def test_text_contrast_is_at_least_4_5(theme, text, on):
+    c = _themes()[theme]
+    assert _contrast(c[text], c[on]) >= 4.5, f"{theme}: --{text} on --{on} is {_contrast(c[text], c[on]):.2f}"
 
 
 def test_special_case_texts_in_lib():

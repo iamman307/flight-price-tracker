@@ -12,17 +12,31 @@
   FT.BASIS_UNCONFIRMED = "價格口徑未確認";
   FT.NO_NONSTOP = "查無直飛";
   FT.NO_JX = "這次沒有星宇";
+  FT.CHANGE_DAYS = 7;                        // prices are compared with the fetch this many days back
+  FT.SPLIT_MIN = 0.01;                       // 1-person price at least 1% lower: worth a hint
+  FT.REFRESH_AFTER_MS = 10 * 60 * 1000;      // coming back to the page after this: load again
+  FT.CITIES = { TPE: "台北", DAD: "峴港" };   // airports without an entry show their code
+  FT.STOPPED = {                             // latest.json "stopped", written by tracker/update.py
+    purchased: "已購票，停止追蹤。下面是最後一次查到的價格。",
+    departed: "已到出發日，停止追蹤。下面是最後一次查到的價格。",
+  };
 
   // -- formatting -------------------------------------------------------------
 
+  const DAY_MS = 24 * 3600 * 1000;
   const pad2 = (n) => String(n).padStart(2, "0");
 
-  /** "NT$9,767"; null / NaN -> "—" */
-  FT.fmtPrice = (n) => {
+  /** "9,767"; null / NaN -> "—" */
+  FT.fmtNum = (n) => {
     if (n == null || !isFinite(n)) return "—";
     const s = Math.round(Math.abs(n)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-    return (n < 0 ? "-" : "") + "NT$" + s;
+    return (n < 0 ? "-" : "") + s;
   };
+
+  /** "NT$9,767"; null / NaN -> "—" */
+  FT.fmtPrice = (n) => (n == null || !isFinite(n) ? "—" : (n < 0 ? "-" : "") + "NT$" + FT.fmtNum(Math.abs(n)));
+
+  FT.city = (code) => FT.CITIES[code] || String(code || "");
 
   /** parts of a time in Taiwan time (ms since epoch) */
   const twParts = (ms) => {
@@ -45,13 +59,53 @@
     return `${p.m}/${p.d}`;
   };
 
-  /** "+1,234（+12.6%）" style difference text */
+  /** "12/22 05:18" (Taiwan time) */
+  FT.fmtShort = (ms) => {
+    if (ms == null || !isFinite(ms)) return "—";
+    const p = twParts(ms);
+    return `${p.m}/${p.d} ${pad2(p.hh)}:${pad2(p.mm)}`;
+  };
+
+  /** "剛剛", "35 分鐘前", "2 小時前", "3 天前"; null when the time cannot be read */
+  FT.fmtAgo = (ms, nowMs) => {
+    if (ms == null || !isFinite(ms)) return null;
+    const min = Math.floor((nowMs - ms) / 60000);
+    if (min < 1) return "剛剛";  // also a phone clock that runs a little behind
+    if (min < 60) return `${min} 分鐘前`;
+    const h = Math.floor(min / 60);
+    return h < 48 ? `${h} 小時前` : `${Math.floor(h / 24)} 天前`;
+  };
+
+  /** ms of a calendar date "2027-05-13" at 00:00 UTC, null when it is not one */
+  const dateMs = (s) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || ""));
+    return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) : null;
+  };
+
+  /** calendar date "2027-05-13" -> "5/13（四）" */
+  FT.fmtDay = (s) => {
+    const t = dateMs(s);
+    if (t == null) return String(s || "—");
+    const d = new Date(t);
+    return `${d.getUTCMonth() + 1}/${d.getUTCDate()}（${"日一二三四五六"[d.getUTCDay()]}）`;
+  };
+
+  /** whole days from today (Taiwan date) to a calendar date; null when it cannot be read */
+  FT.daysUntil = (s, nowMs) => {
+    const t = dateMs(s);
+    return t == null ? null : t / DAY_MS - Math.floor((nowMs + FT.TW_OFFSET_MS) / DAY_MS);
+  };
+
+  /** "+12.6%" */
   FT.fmtPct = (x) => (x == null || !isFinite(x) ? "—" : (x > 0 ? "+" : "") + (x * 100).toFixed(1) + "%");
 
-  /** API local time "2027-05-13 16:25" -> "05/13 16:25" (kept as the airport's local time) */
-  FT.fmtLocal = (s) => {
-    const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}:\d{2})/.exec(String(s || ""));
-    return m ? `${m[2]}/${m[3]} ${m[4]}` : String(s || "—");
+  /** API local times -> "16:25–18:10", "23:50–02:10（+1 天）" when it lands on another local date */
+  FT.fmtFlightTime = (dep, arr) => {
+    const clock = (s) => (/^\d{4}-\d{2}-\d{2}[ T](\d{2}:\d{2})/.exec(String(s || "")) || [])[1];
+    const a = clock(dep), b = clock(arr);
+    if (!a || !b) return [dep, arr].filter(Boolean).join("–") || "—";
+    const days = Math.round((dateMs(arr) - dateMs(dep)) / DAY_MS);
+    return `${a}–${b}` + (days ? `（${days > 0 ? "+" : ""}${days} 天）` : "");
   };
 
   // -- CSV ----------------------------------------------------------------------
@@ -102,6 +156,10 @@
     return Math.floor(flight.price_raw / adults + 0.5);  // .5 rounds up, as tracker/parse.py
   };
 
+  /** banner text of a route that is no longer queried, null while it is */
+  FT.stoppedText = (route) => (route && route.stopped
+    ? FT.STOPPED[route.stopped] || "已停止追蹤。下面是最後一次查到的價格。" : null);
+
   /** true when the data is older than STALE_HOURS, or its time cannot be read */
   FT.isStale = (updatedAt, nowMs, hours = FT.STALE_HOURS) => {
     const t = typeof updatedAt === "number" ? updatedAt : Date.parse(updatedAt || "");
@@ -149,32 +207,65 @@
     };
   };
 
-  /**
-   * Front-page summary of a route (PLAN §6.1).
-   * diff: per-person price of the group query's cheapest minus the 1-adult query's cheapest.
-   */
+  /** the 1-person and the group view of a route (PLAN §6) */
   FT.summary = (route) => {
     const basis = route && route.price_basis;
     const { one, group } = FT.pickQueries(route);
-    const v1 = FT.queryView(one, basis);
-    const vg = FT.queryView(group, basis);
-    let diff = null, diffReason = null;
-    if (!FT.basisConfirmed(basis)) diffReason = FT.BASIS_UNCONFIRMED;
-    else if (!v1 || !vg) diffReason = "缺少查詢";
-    else if (v1.noNonstop || vg.noNonstop) diffReason = FT.NO_NONSTOP;
-    else {
-      const amount = vg.cheapestPP - v1.cheapestPP;
-      diff = { amount, pct: v1.cheapestPP ? amount / v1.cheapestPP : null };
-    }
-    return { basis, basisOk: FT.basisConfirmed(basis), one: v1, group: vg, diff, diffReason };
+    return { basis, basisOk: FT.basisConfirmed(basis), one: FT.queryView(one, basis), group: FT.queryView(group, basis) };
   };
 
-  /** "每人貴 NT$1,234（+12.6%）" / "每人便宜 …" / "每人一樣" */
-  FT.diffText = (diff) => {
-    if (!diff) return null;
-    if (diff.amount === 0) return "每人一樣";
-    const word = diff.amount > 0 ? "每人貴 " : "每人便宜 ";
-    return word + FT.fmtPrice(Math.abs(diff.amount)) + "（" + FT.fmtPct(diff.pct) + "）";
+  /**
+   * Per-person price of the same flight for the 1-person query when that is at least SPLIT_MIN
+   * lower than booking the group together, else null: the cheap seats do not cover the group.
+   */
+  FT.splitPrice = (flight, group, one, basis) => {
+    if (!flight || !group || !one || flight.suspect) return null;
+    const same = one.flights.find((f) => f.flight_number === flight.flight_number);
+    if (!same || same.suspect) return null;
+    const p1 = FT.perPerson(same, one.adults, basis), pg = FT.perPerson(flight, group.adults, basis);
+    if (p1 == null || pg == null) return null;
+    return pg - p1 >= pg * FT.SPLIT_MIN ? p1 : null;
+  };
+
+  // -- how much the price moved ----------------------------------------------------------
+
+  /**
+   * The fetch today's prices are compared with: the last one at least `days` before the latest
+   * fetch, or the first one while there is less history. Fetches without a price or with a
+   * suspect price are passed over. {t, all: lowest per person, flights: {flight_number: per person}}
+   * or null when there is nothing earlier.
+   */
+  FT.reference = (rows, queryId, days = FT.CHANGE_DAYS) => {
+    const runs = new Map();
+    let last = -Infinity;
+    for (const r of rows || []) {
+      if (r.query_id !== queryId) continue;
+      const t = Date.parse(r.ts);
+      if (!isFinite(t)) continue;
+      last = Math.max(last, t);
+      if (!runs.has(t)) runs.set(t, { t, all: null, flights: {}, usable: true });
+      const run = runs.get(t);
+      if (r.suspect === "true") run.usable = false;
+      const p = Number(r.price_per_person);
+      if (r.status !== "ok" || !r.price_per_person || !isFinite(p) || p <= 0) continue;
+      const had = run.flights[r.flight_number];
+      run.flights[r.flight_number] = had == null ? p : Math.min(had, p);
+      run.all = run.all == null ? p : Math.min(run.all, p);
+    }
+    const earlier = [...runs.values()].filter((r) => r.t < last && r.usable && r.all != null).sort((a, b) => a.t - b.t);
+    if (!earlier.length) return null;
+    const old = earlier.filter((r) => r.t <= last - days * DAY_MS);
+    const { t, all, flights } = old.length ? old[old.length - 1] : earlier[0];
+    return { t, all, flights };
+  };
+
+  /** {text, dir}: "貴 400（+4.1%）" up, "便宜 647（-4.0%）" down, "持平" flat; null when either is missing */
+  FT.changeText = (now, then) => {
+    if (now == null || !isFinite(now) || !then) return null;
+    const pct = (now - then) / then;
+    if (Math.abs(pct) < 0.0005) return { text: "持平", dir: "flat" };  // would read 0.0%
+    return { text: `${pct > 0 ? "貴" : "便宜"} ${FT.fmtNum(Math.abs(now - then))}（${FT.fmtPct(pct)}）`,
+             dir: pct > 0 ? "up" : "down" };
   };
 
   // -- observations.csv -> chart series ----------------------------------------------------
@@ -235,10 +326,49 @@
       if (p.price < min.price) min = p;
       if (p.price > max.price) max = p;
     }
-    return { points, min, max, priceLevel: q.price_level || null, typical: q.typical_price_range || null };
+    return { points, min, max, priceLevel: q.price_level || null };
   };
 
+  /**
+   * The Google history to show, per person: that of the chosen view, else of another view that
+   * has one (Google gives none for the 6-person query). {view, points, min, max, priceLevel} or null.
+   */
+  FT.pickHistory = (insights, views, basis) => {
+    for (const view of views) {
+      if (!view || (view.adults > 1 && !FT.basisConfirmed(basis))) continue;
+      const h = FT.googleHistory(insights, view.queryId);
+      if (!h) continue;
+      const each = (p) => ({ t: p.t, price: view.adults > 1 ? FT.perPerson({ price_raw: p.price }, view.adults, basis) : p.price });
+      const points = h.points.map(each);
+      return { view, points, min: points[h.points.indexOf(h.min)], max: points[h.points.indexOf(h.max)],
+               priceLevel: h.priceLevel };
+    }
+    return null;
+  };
+
+  /** Google's typical price range of a query as per-person prices {lo, hi}, or null */
+  FT.typicalRange = (insights, view, basis) => {
+    const q = view && insights && insights.queries && insights.queries[view.queryId];
+    const r = q && q.typical_price_range;
+    if (!FT.basisConfirmed(basis) || !Array.isArray(r) || r.length !== 2) return null;
+    const [lo, hi] = r.map((x) => (basis === "total" ? Number(x) / view.adults : Number(x)));
+    return isFinite(lo) && isFinite(hi) && lo > 0 && hi > lo ? { lo, hi } : null;
+  };
+
+  /** where a price sits in a range: {pct: 0–100 along the bar, where: "below"|"within"|"above"} */
+  FT.rangePosition = (v, { lo, hi }) => ({
+    pct: Math.round(Math.max(0, Math.min(100, ((v - lo) / (hi - lo)) * 100)) * 10) / 10,
+    where: v < lo ? "below" : v > hi ? "above" : "within",
+  });
+
   // -- chart layout (pure; site/app.js turns it into SVG) ---------------------------------------
+
+  /** index of the value nearest to x, -1 for an empty list */
+  FT.nearestIndex = (xs, x) => {
+    let best = -1;
+    xs.forEach((v, i) => { if (best < 0 || Math.abs(v - x) < Math.abs(xs[best] - x)) best = i; });
+    return best;
+  };
 
   /** about `count` round tick values covering [lo, hi] */
   FT.niceTicks = (lo, hi, count = 4) => {
@@ -328,8 +458,58 @@
       days.push({ t, x: r1(x(t)), label });
     }
     out.xTicks = days;
+    out.xs = ts.map((t) => r1(x(t)));
     out.x = x; out.y = y;
     return out;
+  };
+
+  // -- loading (no DOM; site/app.js gives the functions) -------------------------------------------
+
+  /**
+   * What to show when: the copy saved on the phone at once, then the network's answer; and again
+   * when the user comes back to a page that has been open for more than `maxAgeMs`.
+   * cached()  -> data, or null when nothing is saved; never touches the network
+   * network() -> {data, stale}; stale = the service worker had to answer from its cache
+   * show(data, {from: "cache"|"network", stale})
+   * fail(error): only when there is nothing at all to show
+   */
+  FT.createLoader = ({ cached, network, show, fail, now = Date.now, maxAgeMs = FT.REFRESH_AFTER_MS }) => {
+    let shown = false;
+    let freshAt = -Infinity;
+    let running = null;
+    let saved = Promise.resolve();
+
+    const load = async () => {
+      let answer;
+      try {
+        answer = await network();
+      } catch (e) {
+        await saved.catch(() => {});  // the saved copy may still be on its way
+        if (!shown) fail(e);
+        return;
+      }
+      show(answer.data, { from: "network", stale: answer.stale || null });
+      shown = true;
+      if (!answer.stale) freshAt = now();
+    };
+    const refresh = () => {
+      if (!running) running = load().finally(() => { running = null; });
+      return running;
+    };
+    const showSaved = async () => {
+      let data = null;
+      try { data = await cached(); } catch (e) { /* no saved copy: the network decides */ }
+      if (!data || shown) return;
+      show(data, { from: "cache", stale: null });
+      shown = true;
+    };
+    return {
+      refresh,
+      /** first load: both at once, so a slow network never hides the saved copy */
+      start: () => { saved = showSaved(); return Promise.all([refresh(), saved]); },
+      /** the page is visible again, or still open: load only when the last fresh answer is old */
+      resume: () => (now() - freshAt > maxAgeMs ? refresh() : null),
+    };
   };
 
   if (typeof module === "object" && module.exports) module.exports = FT;
