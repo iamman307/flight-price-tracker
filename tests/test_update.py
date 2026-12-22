@@ -235,6 +235,51 @@ def test_departure_day_reached_sends_no_request(env):
     assert out["result"] == "skipped" and out["exit"] == 0 and get.calls == []
 
 
+@pytest.mark.parametrize("change, when, code", [
+    ({"purchased": True}, datetime(2026, 12, 20, 14, 0, tzinfo=u.TW), "purchased"),
+    ({}, datetime(2027, 5, 13, 1, 30, tzinfo=u.TW), "departed"),
+])
+def test_stopping_is_noted_once_in_latest_json(env, change, when, code):
+    # without the note the site can only say "no update for 36 hours, the schedule may be broken"
+    cfg, data = env
+    go(cfg, data)
+    before = snapshot(data)
+    old = json.loads(before["latest.json"])
+    assert "stopped" not in old["routes"][0]
+    set_route(cfg, **change)
+    out, get, logs = go(cfg, data, now=when)
+    assert out["result"] == "skipped" and get.calls == []
+    after = snapshot(data)
+    new = json.loads(after["latest.json"])
+    assert new["routes"][0].pop("stopped") == code
+    assert new == old  # last prices and updated_at untouched
+    assert {k: v for k, v in after.items() if k != "latest.json"} == {k: v for k, v in before.items() if k != "latest.json"}
+    # the next runs change nothing: nothing to commit twice a day
+    _, _, logs = go(cfg, data, now=when)
+    assert snapshot(data) == after and not any("已註明停查" in x for x in logs)
+
+
+def test_tracking_again_removes_the_stop_note(env):
+    cfg, data = env
+    go(cfg, data)
+    set_route(cfg, purchased=True)
+    go(cfg, data)
+    set_route(cfg, purchased=False)
+    go(cfg, data)
+    assert "stopped" not in json.loads((data / "latest.json").read_text(encoding="utf-8"))["routes"][0]
+
+
+@pytest.mark.parametrize("text", ["{broken", "[]", '{"routes": [1]}', '{"routes": null}'])
+def test_a_broken_latest_json_does_not_fail_a_skipped_run(env, text):
+    cfg, data = env
+    (data / "latest.json").write_text(text, encoding="utf-8")
+    set_route(cfg, purchased=True)
+    out, _, logs = go(cfg, data)
+    assert out == {"result": "skipped", "fetched": False, "exit": 0}
+    assert (data / "latest.json").read_text(encoding="utf-8") == text
+    assert any("格式不符" in x for x in logs)
+
+
 def test_day_before_departure_still_queries(env):
     cfg, data = env
     out, get, _ = go(cfg, data, now=datetime(2027, 5, 12, 23, 59, tzinfo=u.TW))

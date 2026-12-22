@@ -3,7 +3,7 @@
 機票價格追蹤：GitHub Actions 定時用 SerpApi（Google Flights）查價，記錄走勢、降價時通知。
 規格見 [`docs/PLAN.md`](docs/PLAN.md)，代理人規則見 [`AGENTS.md`](AGENTS.md)。
 
-目前是 0.5.0（PLAN §8 的 PR5）：手動查價 `probe`、每日排程查價 `fetch` 與 `data/` 紀錄、手機網站（GitHub Pages、可加到主畫面），加上 ntfy 降價推播。
+目前是 0.6.0（PLAN §8 的 PR6）：手動查價 `probe`、每日排程查價 `fetch` 與 `data/` 紀錄、手機網站（GitHub Pages、可加到主畫面），加上 ntfy 降價推播。
 
 ## 開發
 
@@ -51,7 +51,7 @@ python -m http.server 8000 -d /tmp/site   # 開 http://localhost:8000/
 | 檔案 | 內容 |
 |---|---|
 | `data/observations.csv` | 每次查詢、每個直飛去程航班一列。查無直飛也記一列（`status=no_nonstop`，價格留空）。變動超過 40% 標 `suspect=true` |
-| `data/latest.json` | 最新一次成功查詢的狀態（給 PR3 的網站讀） |
+| `data/latest.json` | 最新一次成功查詢的狀態（給網站讀）。停查後多一個 `stopped`（`purchased` 或 `departed`），網站據此顯示「已停止追蹤」 |
 | `data/insights.json` | Google 提供的價格資訊（`price_level`、`typical_price_range`、`price_history`），與自己的紀錄分開 |
 | `data/usage.json` | 當月（台灣時間）已用請求次數，含重試 |
 | `data/alert_state.json` | 推播狀態（連續失敗次數、各規則上次通知的價格＝新低的基準價），不含主題、不部署 |
@@ -61,7 +61,7 @@ python -m http.server 8000 -d /tmp/site   # 開 http://localhost:8000/
 - 兩個查詢都成功才寫價格資料。任一失敗：價格資料不變、只更新 `usage.json`、工作失敗，並開啟或更新
   標籤 `fetch-broken` 的 Issue；下一次查詢成功時自動關閉。
 - 額度：查詢前先確認本次最多 4 個請求不會讓當月超過 230 次，會超過就不查並開 Issue。
-- 購票後把 `config/routes.yml` 的 `purchased` 改成 `true`，或台灣日期到出發日當天起，排程就不再發請求。
+- 購票後把 `config/routes.yml` 的 `purchased` 改成 `true`，或台灣日期到出發日當天起，排程就不再發請求，網站改寫「已購票，停止追蹤」。
 - 排程用到的 secret：`SERPAPI_KEY` 只在查價那一步使用；`NTFY_TOPIC`、`NTFY_SERVER` 只在通知那一步使用。
 
 本機試跑（會呼叫 SerpApi、用掉額度，平常不需要）：`SERPAPI_KEY=... python -m tracker.update --data /tmp/data`。
@@ -100,11 +100,14 @@ python -m http.server 8000 -d /tmp/site   # 開 http://localhost:8000/
 
 `site/` 是純 HTML/CSS/JS 的手機網站（不用 build），由 `.github/workflows/pages.yml` 部署到 GitHub Pages：
 
-- 首頁：最低每人價（航空、航班、時間）、星宇每人價、6 人總價、6 人查詢比 1 人查詢每人貴多少、最後更新時間（台灣時間）。
-- 走勢圖：「全部最低」與「星宇」兩條線，可切換 1 人／6 人，縱軸一律是每人來回價（`observations.csv`）。
-- Google 歷史價格圖：只在該查詢有 `price_history` 時顯示；那是 Google 的「所有航空最低價」，不是星宇。
-- 航班列表與固定提醒：查詢價不等於結帳價；廉航行李、選位、刷卡手續費可能另計；回程航班未顯示。
-- 查無直飛時圖上斷線、不畫成 0；超過 36 小時沒更新會顯示警告；網路 4 秒沒回應或離線時顯示上次存下的資料並標示「離線資料」。
+- 整頁預設是 6 人一起訂的價格，上方可切換「1 人」，選擇會記住。
+- 目前最低：每人價、6 人總價、漲跌、在 Google 一般區間的位置。漲跌是和 7 天前比（紀錄不滿 7 天就和第一次比），畫面寫明比哪一天。
+- 走勢圖：「最低」與「星宇」兩條線，縱軸一律是每人來回價（`observations.csv`）。點圖或左右滑可看每次的價格。
+- 直飛航班：每人價、總價、漲跌。6 人一起訂比 1 人查詢每人貴 1% 以上時，提示「拆開訂可能較省」。
+- Google 歷史價格圖：Google 的「所有航空最低價」，不是星宇；Google 只提供 1 人票價的歷史。
+- 固定提醒：查詢價不等於結帳價；廉航行李、選位、刷卡手續費可能另計；回程航班未顯示。
+- 查無直飛時圖上斷線、不畫成 0；超過 36 小時沒更新會顯示警告；停查後改寫「已停止追蹤」。
+- 打開時先顯示手機上次存下的資料，再換成最新的；切回 App 超過 10 分鐘會自動更新。網路 4 秒沒回應或離線時標示「離線資料」。
 
 部署時機：`site/` 或 `VERSION` 變更推到 `main`、`fetch` 成功之後、手動執行。只部署 `site/` 與
 `data/latest.json`、`data/insights.json`、`data/observations.csv`，`usage.json`、`alert_state.json` 不公開。部署第一次失敗時等 30 秒再試一次。頁面有 `noindex`，搜尋引擎不收錄。

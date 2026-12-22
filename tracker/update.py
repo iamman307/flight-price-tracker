@@ -2,7 +2,7 @@
 
 Order of a run:
 1. Skip a route that is `purchased: true`, or whose departure day (Taiwan date) has come.
-   No route left: no request, exit 0.
+   No route left: no request, latest.json gets `stopped` once so the site can say so, exit 0.
 2. Quota: every request, retries included, counts in data/usage.json for the current month
    (Taiwan time). Before querying, the worst case of this run (queries × (1 + retries)) must fit
    under the 230 limit; otherwise nothing is queried and the run fails (exit 1).
@@ -45,6 +45,8 @@ JX_PREFIX = "JX"  # 星宇航空, shown on its own (PLAN §0)
 OBS_FIELDS = ["ts", "query_id", "airline", "flight_number", "depart_at", "arrive_at",
               "price_raw", "price_per_person", "status", "suspect"]
 INSIGHTS_SOURCE = "Google Flights 的 price_insights（經 SerpApi），不是本 repo 自己累積的紀錄"
+STOP_PURCHASED = "purchased"
+STOP_DEPARTED = "departed"
 BASIS_NOTE = {"total": "全部乘客的來回總價", "per_person": "每人來回價"}
 
 
@@ -85,10 +87,20 @@ def load_routes(path: Path) -> list[dict]:
     return routes
 
 
-def skip_reason(route: dict, today: date) -> str | None:
+def stop_code(route: dict, today: date) -> str | None:
+    """Why the route is no longer queried, None while it still is."""
     if route.get("purchased"):
-        return "已購票（purchased: true），停查"
+        return STOP_PURCHASED
     if today >= date.fromisoformat(str(route["outbound_date"])):
+        return STOP_DEPARTED
+    return None
+
+
+def skip_reason(route: dict, today: date) -> str | None:
+    code = stop_code(route, today)
+    if code == STOP_PURCHASED:
+        return "已購票（purchased: true），停查"
+    if code == STOP_DEPARTED:
         return f"台灣日期 {today.isoformat()} 已到出發日 {route['outbound_date']}，停查"
     return None
 
@@ -200,6 +212,30 @@ def latest_doc(ts: str, routes: list[dict], results: dict[str, QueryResult],
     return out
 
 
+def mark_stopped(path: Path, codes: dict[str, str | None], log: Callable[[str], None]) -> None:
+    """Note in latest.json why its routes are no longer queried; prices and updated_at stay as they were.
+
+    Written only when it changes, so the runs after the first have nothing to commit. A later
+    successful fetch writes the file anew, without the note.
+    """
+    if not path.exists():
+        return
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        changed = False
+        for route in doc["routes"]:
+            code = codes.get(route["id"])
+            if code and route.get("stopped") != code:
+                route["stopped"] = code
+                changed = True
+    except (ValueError, KeyError, TypeError, AttributeError):
+        log(f"{path.name} 格式不符，沒有註明停查")
+        return
+    if changed:
+        write_json(path, doc)
+        log(f"{path.name} 已註明停查")
+
+
 def insights_doc(ts: str, results: dict[str, QueryResult]) -> dict:
     queries = {}
     for qid, res in results.items():
@@ -243,6 +279,7 @@ def run(config: Path, data_dir: Path, now: datetime,
             active.append(r)
     if not active:
         log("沒有需要查詢的航線，不發任何請求。")
+        mark_stopped(data_dir / "latest.json", {r["id"]: stop_code(r, now.date()) for r in routes}, log)
         return {"result": "skipped", "fetched": False, "exit": 0}
 
     usage_path = data_dir / "usage.json"
