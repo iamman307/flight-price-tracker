@@ -1,4 +1,4 @@
-"""tracker/notify.py: ntfy price-drop and fetch-health alerts (T012 rules 2-8).
+"""tracker/notify.py: ntfy price-drop and fetch-health alerts (docs/PLAN.md §5).
 
 All data here is made up. The ntfy server is a fake session: nothing reaches the network.
 """
@@ -124,6 +124,12 @@ def rules_of(out):
     return sorted(c.rule for c in out["candidates"])
 
 
+def the(out, rule):
+    """The one candidate of `rule` in this run."""
+    (c,) = [c for c in out["candidates"] if c.rule == rule]
+    return c
+
+
 # -- rule 3a: new low ------------------------------------------------------------------
 
 def test_new_low_waits_for_seven_days(env):
@@ -161,42 +167,104 @@ def test_seven_days_count_from_the_first_record_even_without_nonstop(env):
     for d in range(1, 7):
         env.add(d, flights=[("IT 1", 10000, False)])
     now = env.add(7, flights=[("IT 1", 9000, False)])
+    # the airline itself was first seen on day 1: its own rule starts a day later
     assert rules_of(env.run(now)[0]) == ["new_low"]
 
 
-# -- rule 3b: 星宇 against the 7-day median ----------------------------------------------
+# -- rule 3b: each airline against its own 7-day median -----------------------------------
 
-def test_jx_drop_against_the_seven_day_median(env):
+@pytest.mark.parametrize("number, code", [
+    ("IT 551", "IT"), ("JX703", "JX"), ("br 383", "BR"), (" CI 787 ", "CI"), ("7C 2601", "7C"), ("5J312", "5J"),
+    ("", None), (None, None), ("551", None), ("1234", None), ("TTW 551", None),
+])
+def test_airline_code(number, code):
+    assert notify.airline_code(number) == code
+
+
+def test_airline_drop_against_its_own_seven_day_median(env):
     flat(env, 8, jx=12000)
     now = env.add(8, flights=[("IT 1", 10000, False), ("JX 703", 11400, False)])  # exactly 5% lower
     out, _, _ = env.run(now)
-    assert rules_of(out) == ["jx_drop"]
+    assert rules_of(out) == ["airline_drop"]
     (c,) = out["candidates"]
-    assert c.reference == 12000 and c.percent == 5.0
+    assert c.point.flight_number == "JX 703" and c.reference == 12000 and c.percent == 5.0
 
 
-def test_jx_drop_needs_five_percent(env):
+def four_airlines(e: Env, day: float, **changed):
+    """The real shape of 2026-12-22: a cheap airline and three full-service ones."""
+    prices = {"IT": 10167, "BR": 15096, "JX": 17544, "CI": 17677, **changed}
+    numbers = {"IT": "IT 551", "BR": "BR 383", "JX": "JX 703", "CI": "CI 787"}
+    return e.add(day, flights=[(numbers[k], v, False) for k, v in prices.items() if v is not None])
+
+
+@pytest.mark.parametrize("code, number, price", [
+    ("BR", "BR 383", 11000), ("CI", "CI 787", 12000), ("JX", "JX 703", 16054), ("IT", "IT 551", 9500),
+])
+def test_a_drop_of_any_airline_alerts_even_when_it_is_not_the_cheapest(env, code, number, price):
+    # 0.4.0 only watched the overall lowest and 星宇: the first two rows were never told
+    for d in range(8):
+        four_airlines(env, d)
+    now = four_airlines(env, 8, **{code: price})
+    out, s, _ = env.run(now)
+    c = the(out, "airline_drop")
+    assert c.point.flight_number == number and c.key == f"test-6p:airline_drop:{code}"
+    assert out["sent"] and s.posts[0]["json"]["title"] == "機票追蹤：降價 1 項"
+
+
+def test_each_airline_has_its_own_history_and_state(env):
+    for d in range(8):
+        four_airlines(env, d)
+    now = four_airlines(env, 8, BR=14000)
+    assert [c.key for c in env.run(now)[0]["candidates"]] == ["test-6p:airline_drop:BR"]
+    # 長榮 stays there (no repeat); 華航 drops now
+    now = four_airlines(env, 8.5, BR=14000, CI=15000)
+    assert [c.key for c in env.run(now)[0]["candidates"]] == ["test-6p:airline_drop:CI"]
+    assert sorted(env.state()["rules"]) == ["test-6p:airline_drop:BR", "test-6p:airline_drop:CI"]
+
+
+def test_an_airline_first_seen_less_than_seven_days_ago_is_not_judged(env):
+    for d in range(8):
+        four_airlines(env, d, CI=None if d < 3 else 17677)  # 華航 appears on day 3
+    now = four_airlines(env, 8, CI=12000)
+    assert env.run(now)[0]["candidates"] == []
+    now = four_airlines(env, 10, CI=12000)  # seven days after its first record; the median is still 17677
+    assert [c.key for c in env.run(now)[0]["candidates"]] == ["test-6p:airline_drop:CI"]
+
+
+def test_an_airline_missing_this_time_is_neither_alerted_nor_re_armed(env):
+    for d in range(8):
+        four_airlines(env, d)
+    env.run(four_airlines(env, 8, BR=14000))
+    out, _, logs = env.run(four_airlines(env, 8.5, BR=None))
+    assert out["candidates"] == [] and not any("回到門檻以上" in x for x in logs)
+    assert env.run(four_airlines(env, 9, BR=14000))[0]["candidates"] == []  # still the price already told
+
+
+def test_airline_drop_needs_five_percent(env):
     flat(env, 8, jx=12000)
     now = env.add(8, flights=[("IT 1", 10000, False), ("JX 703", 11401, False)])
     assert env.run(now)[0]["candidates"] == []
 
 
-def test_jx_median_uses_only_the_last_seven_days(env):
-    for d in range(4):
+def test_the_median_uses_only_the_last_seven_days(env):
+    for d in range(10):
         env.add(d, flights=[("IT 1", 10000, False), ("JX 703", 20000, False)])  # old, high: outside the window
-    for d in range(4, 10):
+    for d in range(10, 15):
         env.add(d, flights=[("IT 1", 10000, False), ("JX 703", 12000, False)])
-    now = env.add(10, flights=[("IT 1", 10000, False), ("JX 703", 11500, False)])  # only 4.2% under 12000
+    # 4.2% under this week's 12000 (against the median of all 15 points it would be 42.5%)
+    now = env.add(17, flights=[("IT 1", 10000, False), ("JX 703", 11500, False)])
     assert env.run(now)[0]["candidates"] == []
+    now = env.add(17.5, flights=[("IT 1", 10000, False), ("JX 703", 11400, False)])
+    assert the(env.run(now)[0], "airline_drop").reference == 12000
 
 
-def test_jx_drop_waits_for_seven_days(env):
+def test_airline_drop_waits_for_seven_days(env):
     flat(env, 3, jx=12000)
     now = env.add(3, flights=[("IT 1", 10000, False), ("JX 703", 9000, False)])
     assert env.run(now)[0]["candidates"] == []
 
 
-def test_no_jx_this_time_no_jx_alert(env):
+def test_no_jx_this_time_no_alert(env):
     flat(env, 8)
     now = env.add(8, flights=[("IT 1", 10000, False)])
     assert env.run(now)[0]["candidates"] == []
@@ -241,9 +309,8 @@ def test_suspect_point_is_not_alerted_but_the_next_run_is(tmp_path):
     # the price holds: the next point is not suspect and the suspect one is left out of the history
     now = e.add(7.5, flights=[("IT 1", 5000, False), ("JX 703", 12000, False)])
     out, s, _ = e.run(now)
-    assert rules_of(out) == ["new_low", "target"]
-    (c,) = [c for c in out["candidates"] if c.rule == "new_low"]
-    assert c.reference == 10000  # previous lowest without the suspect 5000
+    assert rules_of(out) == ["airline_drop", "new_low", "target"]
+    assert the(out, "new_low").reference == 10000  # previous lowest without the suspect 5000
 
 
 def test_suspect_jx_point_is_not_alerted(env):
@@ -258,7 +325,7 @@ def test_suspect_points_are_left_out_of_the_median(env):
         env.add(d, flights=[("IT 1", 10000, False), ("JX 703", 30000, True)])  # would lift the median
     now = env.add(8, flights=[("IT 1", 10000, False), ("JX 703", 11400, False)])
     (c,) = env.run(now)[0]["candidates"]
-    assert c.rule == "jx_drop" and c.reference == 12000
+    assert c.rule == "airline_drop" and c.reference == 12000
 
 
 # -- rule 5: no repeat, re-arm, failed sends ----------------------------------------------
@@ -278,16 +345,16 @@ def test_target_alerts_again_only_three_percent_below_the_price_sent(tmp_path):
     assert e.state()["rules"]["test-6p:target"]["notified_price"] == 9118
 
 
-def test_jx_alerts_again_only_three_percent_below_the_price_sent(env):
+def test_an_airline_alerts_again_only_three_percent_below_the_price_sent(env):
     flat(env, 8, jx=12000)
     now = env.add(8, flights=[("IT 1", 10000, False), ("JX 703", 11000, False)])
-    assert rules_of(env.run(now)[0]) == ["jx_drop"]
+    assert rules_of(env.run(now)[0]) == ["airline_drop"]
     now = env.add(8.5, flights=[("IT 1", 10000, False), ("JX 703", 10671, False)])  # 2.99% below 11000
     assert env.run(now)[0]["candidates"] == []
     now = env.add(9, flights=[("IT 1", 10000, False), ("JX 703", 10670, False)])  # exactly 3% below
     out, _, _ = env.run(now)
-    assert rules_of(out) == ["jx_drop"]
-    assert env.state()["rules"]["test-6p:jx_drop"]["notified_price"] == 10670
+    assert rules_of(out) == ["airline_drop"]
+    assert env.state()["rules"]["test-6p:airline_drop:JX"]["notified_price"] == 10670
 
 
 def test_back_over_the_threshold_re_arms(tmp_path):
@@ -338,10 +405,10 @@ def test_failed_send_is_dropped_when_the_price_no_longer_holds(tmp_path):
     assert out["candidates"] == [] and s.posts == []
 
 
-def test_new_low_does_not_repeat_on_the_same_point(env):
+def test_nothing_repeats_on_the_same_point(env):
     flat(env, 7)
     now = env.add(7, flights=[("IT 1", 9000, False), ("JX 703", 12000, False)])
-    assert rules_of(env.run(now)[0]) == ["new_low"]
+    assert rules_of(env.run(now)[0]) == ["airline_drop", "new_low"]
     out, s, _ = env.run(now + timedelta(hours=12), fetch="failed")  # same data again
     assert out["candidates"] == [] and s.posts == []
 
@@ -406,21 +473,38 @@ def test_everything_goes_in_one_message(tmp_path):
     flat(e, 8, price=10000, jx=12000)
     e.run(T0, fetch="failed")
     now = e.add(8, flights=[("IT 1", 9000, False), ("JX 703", 11000, False)])
-    out, s, _ = e.run(now, fetch="failed")  # second failure in a row + three price rules on the old data
-    assert rules_of(out) == ["jx_drop", "new_low", "target"]
+    out, s, _ = e.run(now, fetch="failed")  # second failure in a row + the price rules on the old data
+    assert rules_of(out) == ["airline_drop", "airline_drop", "new_low", "target"]
     assert len(s.posts) == 1
     body = s.posts[0]["json"]
     assert body["topic"] == TOPIC
-    assert body["title"] == "機票追蹤：降價 3 項、抓取中斷"
-    msg = body["message"]
-    assert "測試航空 IT 1｜每人 NT$9,000｜6 人總價 NT$54,000" in msg
-    assert "星宇航空 JX 703｜每人 NT$11,000｜6 人總價 NT$66,000" in msg
-    assert "新低：比追蹤首週最低 NT$10,000 低 10.0%（少 NT$1,000）" in msg
-    assert "星宇降價：比過去 7 天中位數 NT$12,000 低 8.3%（少 NT$1,000）" in msg
-    assert "到目標價：目標每人 NT$9,500，低 NT$500（5.3%）" in msg
-    assert "查價連續失敗 2 次" in msg
-    assert notify.CHECKOUT_NOTE in msg and "查詢價不等於結帳價" in msg
+    # two flights, although four rules hold: one flight is one item with all its reasons, cheapest first
+    assert body["title"] == "機票追蹤：降價 2 項、抓取中斷"
+    assert body["message"] == "\n\n".join([
+        "測試航空 IT 1｜每人 NT$9,000｜6 人總價 NT$54,000\n"
+        "到目標價：目標每人 NT$9,500，低 NT$500（5.3%）\n"
+        "降價：比過去 7 天中位數 NT$10,000 低 10.0%（少 NT$1,000）\n"
+        "新低：比追蹤首週最低 NT$10,000 低 10.0%（少 NT$1,000）",
+        "星宇航空 JX 703｜每人 NT$11,000｜6 人總價 NT$66,000\n"
+        "降價：比過去 7 天中位數 NT$12,000 低 8.3%（少 NT$1,000）",
+        "查價連續失敗 2 次，網站上的價格可能不是最新。",
+        "查價時間 01/09 08:43。查詢價不等於結帳價，下單前請到航空公司官網確認。",
+    ])
     assert body["click"] == "https://someone.github.io/flight-price-tracker/"
+
+
+def test_message_gives_the_time_of_the_price_not_of_the_message(tmp_path):
+    e = Env(tmp_path, target="9500")
+    now = e.add(0, flights=[("IT 1", 9400, False)])
+    e.run(now, session=FakeSession(status=500))
+    _, s, _ = e.run(now + timedelta(hours=12), fetch="failed")  # sent 12 hours later, still the old price
+    assert "查價時間 01/01 08:43。" in s.posts[0]["json"]["message"]
+
+
+def test_fetch_alerts_alone_have_no_price_time(env):
+    env.run(T0, fetch="failed")
+    _, s, _ = env.run(T0, fetch="failed")
+    assert s.posts[0]["json"]["message"] == "查價連續失敗 2 次，網站上的價格可能不是最新。"
 
 
 def test_target_equal_wording(tmp_path):
@@ -582,9 +666,10 @@ def test_send_test_success(capsys):
                        session=s)
     out = capsys.readouterr().out
     assert code == 0 and "測試通知已送出" in out and TOPIC not in out
-    (p,) = s.posts
-    assert p["url"] == "https://ntfy.sh" and p["json"]["topic"] == TOPIC
-    assert p["json"]["click"] == "https://someone.github.io/flight-price-tracker/"
+    assert len(s.posts) == 2
+    for p in s.posts:
+        assert p["url"] == "https://ntfy.sh" and p["json"]["topic"] == TOPIC
+        assert p["json"]["click"] == "https://someone.github.io/flight-price-tracker/"
 
 
 # -- new low baseline (review of 2026-12-17) --------------------------------------------
@@ -593,11 +678,11 @@ def test_new_low_failed_send_is_resent_at_the_same_price(env):
     flat(env, 7)
     now = env.add(7, flights=[("IT 1", 9000, False), ("JX 703", 12000, False)])
     out, s, _ = env.run(now, session=FakeSession(status=502))
-    assert rules_of(out) == ["new_low"] and not out["sent"]
+    assert "new_low" in rules_of(out) and not out["sent"]
     assert "test-6p:new_low" not in (env.state() or {"rules": {}})["rules"]  # baseline unchanged
     now = env.add(7.5, flights=[("IT 1", 9000, False), ("JX 703", 12000, False)])  # same price again
     out, s, _ = env.run(now)
-    assert rules_of(out) == ["new_low"] and out["sent"]
+    assert "new_low" in rules_of(out) and out["sent"]
     assert "比追蹤首週最低 NT$10,000 低 10.0%" in s.posts[0]["json"]["message"]
     assert env.state()["rules"]["test-6p:new_low"]["notified_price"] == 9000
 
@@ -606,10 +691,10 @@ def test_new_low_without_topic_keeps_the_baseline(env):
     flat(env, 7)
     now = env.add(7, flights=[("IT 1", 9000, False), ("JX 703", 12000, False)])
     out, s, _ = env.run(now, topic="")
-    assert rules_of(out) == ["new_low"] and s.posts == []
+    assert "new_low" in rules_of(out) and s.posts == []
     now = env.add(7.5, flights=[("IT 1", 9000, False), ("JX 703", 12000, False)])
     out, s, _ = env.run(now)
-    assert rules_of(out) == ["new_low"] and out["sent"]
+    assert "new_low" in rules_of(out) and out["sent"]
 
 
 def test_small_drops_add_up_to_three_percent(env):
@@ -632,7 +717,7 @@ def test_new_low_next_alert_is_against_the_price_sent(env):
     assert env.run(now)[0]["candidates"] == []
     now = env.add(9, flights=[("IT 1", 8730, False), ("JX 703", 12000, False)])  # 3% below 9000
     out, s, _ = env.run(now)
-    (c,) = out["candidates"]
+    c = the(out, "new_low")
     assert c.reference == 9000 and c.ref_kind == "notified"
     assert "新低：比上次通知價 NT$9,000 低 3.0%（少 NT$270）" in s.posts[0]["json"]["message"]
 
@@ -640,14 +725,14 @@ def test_new_low_next_alert_is_against_the_price_sent(env):
 def test_new_low_does_not_repeat_after_a_rebound(env):
     flat(env, 7)
     now = env.add(7, flights=[("IT 1", 9000, False), ("JX 703", 12000, False)])
-    assert rules_of(env.run(now)[0]) == ["new_low"]
+    assert rules_of(env.run(now)[0]) == ["airline_drop", "new_low"]
     now = env.add(8, flights=[("IT 1", 11000, False), ("JX 703", 12000, False)])  # back up
     out, _, logs = env.run(now)
-    assert out["candidates"] == [] and not any("回到門檻以上" in x for x in logs)
+    assert out["candidates"] == [] and not any("new_low" in x and "回到門檻以上" in x for x in logs)
     assert env.state()["rules"]["test-6p:new_low"]["notified_price"] == 9000  # baseline never goes up
     now = env.add(9, flights=[("IT 1", 9000, False), ("JX 703", 12000, False)])  # back to the same price
-    out, s, _ = env.run(now)
-    assert out["candidates"] == [] and s.posts == []
+    # no longer a new low, but again 10% under the week's median: the re-armed drop rule tells it
+    assert rules_of(env.run(now)[0]) == ["airline_drop"]
 
 
 def test_suspect_low_price_does_not_move_the_baseline(env):
@@ -658,8 +743,7 @@ def test_suspect_low_price_does_not_move_the_baseline(env):
     assert env.state() is None or "test-6p:new_low" not in env.state()["rules"]
     now = env.add(7.5, flights=[("IT 1", 5000, False), ("JX 703", 12000, False)])  # the price holds
     out, s, _ = env.run(now)
-    (c,) = out["candidates"]
-    assert c.rule == "new_low" and c.reference == 10000
+    assert the(out, "new_low").reference == 10000
     assert env.state()["rules"]["test-6p:new_low"]["notified_price"] == 5000
 
 
@@ -691,3 +775,100 @@ def test_first_week_ends_seven_days_after_the_first_record(env):
     now = env.add(8, flights=[("IT 1", 9700, False), ("JX 703", 12000, False)])
     (c,) = env.run(now)[0]["candidates"]
     assert c.reference == 10000  # day 7's 8000 was never sent, so the baseline stays 10000
+
+
+# -- quiet hours 23:00–08:00 (0.5.0) ------------------------------------------------------
+
+def tw(text: str) -> datetime:
+    return datetime.fromisoformat(text).replace(tzinfo=TW)
+
+
+@pytest.mark.parametrize("made, arrives", [
+    ("2026-12-24 08:00:00", None), ("2026-12-24 14:20:00", None), ("2026-12-24 22:59:59", None),
+    ("2026-12-24 23:00:00", "2026-12-25 08:00:00"),   # evening: the next morning
+    ("2026-12-31 23:30:00", "2027-01-01 08:00:00"),
+    ("2026-12-24 00:00:00", "2026-12-24 08:00:00"),   # small hours: the same morning
+    ("2026-12-24 05:18:12", "2026-12-24 08:00:00"),
+    ("2026-12-24 07:59:00", "2026-12-24 08:00:00"),
+    ("2026-12-24 07:59:01", None),                    # ntfy refuses very short delays
+])
+def test_deliver_at(made, arrives):
+    assert notify.deliver_at(tw(made)) == (tw(arrives) if arrives else None)
+
+
+def test_deliver_at_reads_any_time_zone_as_taiwan_time():
+    utc = datetime(2026, 12, 23, 17, 30, tzinfo=timezone.utc)  # 01:30 on 12/24 in Taipei
+    assert notify.deliver_at(utc) == tw("2026-12-24 08:00:00")
+
+
+def test_a_drop_found_at_night_is_handed_to_ntfy_for_eight_o_clock(tmp_path):
+    e = Env(tmp_path, target="9500")
+    now = e.add(17 / 24, flights=[("IT 1", 9400, False)])  # 01:43 on 1/2
+    out, s, logs = e.run(now)
+    assert out["sent"] and len(s.posts) == 1
+    body = s.posts[0]["json"]
+    assert body["delay"] == str(int(tw("2027-01-02 08:00:00").timestamp()))
+    assert "查價時間 01/02 01:43。" in body["message"]
+    assert any("01/02 08:00 送達" in x for x in logs)
+    # ntfy has it: it counts as told, so the next run does not send it again
+    now = e.add(1.25, flights=[("IT 1", 9400, False)])
+    out, s, _ = e.run(now)
+    assert out["candidates"] == [] and s.posts == []
+
+
+def test_a_night_message_ntfy_refuses_is_sent_by_the_next_run(tmp_path):
+    e = Env(tmp_path, target="9500")
+    now = e.add(17 / 24, flights=[("IT 1", 9400, False)])
+    out, _, _ = e.run(now, session=FakeSession(status=400))
+    assert not out["sent"]
+    now = e.add(1.25, flights=[("IT 1", 9400, False)])  # 14:43
+    out, s, _ = e.run(now)
+    assert out["sent"] and "delay" not in s.posts[0]["json"]
+
+
+def test_daytime_messages_carry_no_delay(tmp_path):
+    e = Env(tmp_path, target="9500")
+    _, s, _ = e.run(e.add(0, flights=[("IT 1", 9400, False)]))
+    assert "delay" not in s.posts[0]["json"]
+
+
+def test_fetch_alerts_wait_for_the_morning_too(env):
+    night = T0 + timedelta(hours=17)
+    env.run(night, fetch="failed")
+    _, s, _ = env.run(night, fetch="failed")
+    assert s.posts[0]["json"]["delay"] == str(int(tw("2027-01-02 08:00:00").timestamp()))
+
+
+def test_the_test_run_also_checks_delayed_delivery(capsys):
+    now = tw("2026-12-24 02:00:00")  # the first one arrives at once even at night
+    s = FakeSession()
+    assert notify.main(["--test"], env={"NTFY_TOPIC": TOPIC}, now=now, session=s) == 0
+    first, second = (p["json"] for p in s.posts)
+    assert "delay" not in first
+    assert second["delay"] == str(int(now.timestamp()) + 60)
+
+
+def test_the_test_run_fails_when_the_delayed_one_is_refused(capsys):
+    class NoDelay(FakeSession):
+        def post(self, url, json=None, **kw):
+            self.status = 400 if "delay" in json else 200
+            return super().post(url, json=json, **kw)
+
+    assert notify.main(["--test"], env={"NTFY_TOPIC": TOPIC}, session=NoDelay()) == 1
+    out = capsys.readouterr().out
+    assert "延後的測試通知沒有被接受" in out and "HTTP 400" in out and TOPIC not in out
+
+
+# -- state from 0.4.0 ---------------------------------------------------------------------
+
+def test_the_old_jx_state_moves_to_the_airline_rule(env):
+    flat(env, 8, jx=12000)
+    (env.data / notify.STATE_FILE).write_text(json.dumps({
+        "version": 1, "fetch": {"consecutive_failures": 0, "broken_notified": False},
+        "rules": {"test-6p:jx_drop": {"notified_price": 11000, "notified_at": None, "point_ts": None}},
+    }), encoding="utf-8")
+    now = env.add(8, flights=[("IT 1", 10000, False), ("JX 703", 11000, False)])
+    assert env.run(now)[0]["candidates"] == []  # already told by 0.4.0
+    now = env.add(8.5, flights=[("IT 1", 10000, False), ("JX 703", 10670, False)])
+    assert rules_of(env.run(now)[0]) == ["airline_drop"]
+    assert list(env.state()["rules"]) == ["test-6p:airline_drop:JX"]

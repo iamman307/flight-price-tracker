@@ -3,7 +3,7 @@
 機票價格追蹤：GitHub Actions 定時用 SerpApi（Google Flights）查價，記錄走勢、降價時通知。
 規格見 [`docs/PLAN.md`](docs/PLAN.md)，代理人規則見 [`AGENTS.md`](AGENTS.md)。
 
-目前是 0.4.0（PLAN §8 的 PR4）：手動查價 `probe`、每日排程查價 `fetch` 與 `data/` 紀錄、手機網站（GitHub Pages、可加到主畫面），加上 ntfy 降價推播。
+目前是 0.5.0（PLAN §8 的 PR5）：手動查價 `probe`、每日排程查價 `fetch` 與 `data/` 紀錄、手機網站（GitHub Pages、可加到主畫面），加上 ntfy 降價推播。
 
 ## 開發
 
@@ -45,8 +45,8 @@ python -m http.server 8000 -d /tmp/site   # 開 http://localhost:8000/
 
 ## 每日排程查價（fetch）
 
-`.github/workflows/fetch.yml` 每天跑 2 次（UTC `43 0,12 * * *`，台灣約 08:43、20:43，GitHub 排程可能延遲），
-也可以手動按「Actions」→「fetch」→「Run workflow」（會用掉額度）。每次查 1 人與 6 人兩個查詢，結果寫進 `data/`：
+`.github/workflows/fetch.yml` 每天跑 2 次（UTC `43 0,12 * * *`，預定台灣 08:43、20:43）。GitHub 排程不準時，
+2026-12-17～12-22 實際晚了 4.6～8.6 小時，約在 14:00 前後與凌晨 1～5 點執行。也可以手動按「Actions」→「fetch」→「Run workflow」（會用掉額度）。每次查 1 人與 6 人兩個查詢，結果寫進 `data/`：
 
 | 檔案 | 內容 |
 |---|---|
@@ -74,12 +74,14 @@ python -m http.server 8000 -d /tmp/site   # 開 http://localhost:8000/
 - 一律用 6 人查詢的每人價。`price_basis` 未確認、已購票或到出發日時不發價格通知。
 - **新低**：追蹤滿 7 天後，比基準價低 3% 以上。基準價一開始是前 7 天的最低每人價，成功通知後改成那次的價格，只降不升；
   所以連續小跌累積到 3% 也會通知，反彈後再跌回同價不會重複通知。
-- **星宇降價**：追蹤滿 7 天後，比過去 7 天星宇中位數低 5% 以上。
+- **航空降價**：每家航空各自看，追蹤滿 7 天後，比它自己過去 7 天的中位數低 5% 以上。
 - **目標價**：`config/routes.yml` 的 `target_price`（每人價）有填才檢查，低於或等於就通知，不必等 7 天。
 - 這次的點標 `suspect` 就不通知，也不改基準價；首週最低與中位數不算 `suspect` 的點。
-- 星宇降價與目標價通知過後，要比上次通知價再低 3% 以上，或價格回到門檻以上又再次觸發，才再通知。
+- 航空降價（各航空分開記）與目標價通知過後，要比上次通知價再低 3% 以上，或價格回到門檻以上又再次觸發，才再通知。
 - 送出失敗或沒設定 `NTFY_TOPIC` 都不算通知過，下次仍成立就補送。
 - **抓取中斷**：查價連續失敗 2 次（額度不足也算）通知一次，恢復後再通知一次。
+- **夜間不打擾**：23:00～08:00 查到的通知由 ntfy 保留，早上 8 點才送到手機。訊息裡的「查價時間」是實際查到價格的時間。
+- 同一航班符合多條規則時算一項，列出每個原因。
 
 通知沒送出不影響資料 commit，也不會讓 `fetch` 失敗。沒設定 `NTFY_TOPIC` 時直接略過。
 
@@ -91,7 +93,7 @@ python -m http.server 8000 -d /tmp/site   # 開 http://localhost:8000/
 2. repo 的 Settings → Secrets and variables → Actions → New repository secret：
    - `NTFY_TOPIC`：第 1 步的主題名稱（必要）。
    - `NTFY_SERVER`：只有自架 ntfy 伺服器才要填，例如 `https://ntfy.example.com`；不填就用 `https://ntfy.sh`。
-3. 「Actions」→「ntfy-test」→「Run workflow」，手機應該收到「機票追蹤：測試通知」。
+3. 「Actions」→「ntfy-test」→「Run workflow」，手機應該馬上收到「機票追蹤：測試通知」，約 1 分鐘後再收到「機票追蹤：延後測試」。
    沒設定 `NTFY_TOPIC` 或送不出去時，這個工作會失敗，錯誤訊息寫原因（不會顯示主題）。
 
 ## 手機網站（GitHub Pages）
