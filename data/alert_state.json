@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "fetch": {
+    "consecutive_failures": 0,
+    "broken_notified": false
+  },
+  "rules": {
+    "dad-202705-6p:airline_drop:BR": {
+      "notified_price": 12763,
+      "notified_at": "2026-12-24T03:18:55+08:00",
+      "point_ts": "2026-12-24T03:18:46+08:00"
+    }
+  },
+  "updated_at": "2026-12-24T03:18:55+08:00"
+}
