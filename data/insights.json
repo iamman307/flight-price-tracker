@@ -1,6 +1,6 @@
 {
   "source": "Google Flights 的 price_insights（經 SerpApi），不是本 repo 自己累積的紀錄",
-  "updated_at": "2026-12-25T03:15:20+08:00",
+  "updated_at": "2026-12-25T14:59:15+08:00",
   "queries": {
     "dad-202705-1p": {
       "available": true,
@@ -11,10 +11,6 @@
         16000
       ],
       "price_history": [
-        [
-          1792857600,
-          13023
-        ],
         [
           1792944000,
           13023
